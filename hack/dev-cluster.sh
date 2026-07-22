@@ -1,45 +1,50 @@
 #!/usr/bin/env bash
-# Creates (or reuses) the local k3d cluster Topoloop develops against.
+# Ensures the local minikube cluster Topoloop develops against is up.
 #
-# Why k3d and not `kind` or a cloud cluster: see ROADMAP.md and CLAUDE.md.
-# k3d runs k3s (a lightweight, CNCF-certified Kubernetes distribution) inside
-# Docker containers, so "creating a cluster" really means "starting a few
-# extra containers" — cheap enough to leave running, and disposable enough
-# to nuke and recreate whenever something gets into a weird state.
+# Why minikube (Hyper-V driver) and not k3d/kind-on-Docker-Desktop: the
+# original Phase 0 setup ran k3d on Docker Desktop, but Docker Desktop's
+# engine proved unreliable on this stack (repeated wedging) and was retired
+# on 2026-07-22 — see CLAUDE.md ("Local dev target"). minikube with the
+# Hyper-V driver boots its own small Linux VM with its own container
+# runtime inside, so there is no Docker Desktop / WSL2 layer involved at
+# all (which also makes the old k3s cgroup-v1 image pin this script used
+# to carry obsolete — the minikube VM image controls its own cgroup setup).
+#
+# IMPORTANT: this is the *default* minikube profile ("minikube"), shared
+# between topoloop and trustloop (separated by namespace inside the
+# cluster), not a per-repo cluster like the old `topoloop-dev` k3d one.
+# That's why there is no `delete` subcommand any more — tearing the
+# cluster down would take the other project's environment with it.
+#
+# `minikube start` is idempotent: on an already-running cluster it's a
+# cheap reconcile/no-op, so re-running this script is always safe.
 #
 # Usage:
-#   hack/dev-cluster.sh            create (or reuse) the dev cluster
-#   hack/dev-cluster.sh delete     tear it down
+#   hack/dev-cluster.sh            ensure the shared minikube cluster is up
 #
 # Env overrides:
-#   CLUSTER_NAME   (default: topoloop-dev)
+#   MINIKUBE_HOME     (default on Windows: D:\minikube — the VM image and
+#                      profile state live on D: because C: is nearly full;
+#                      see CLAUDE.md. Everyone touching this cluster must
+#                      use the same MINIKUBE_HOME or minikube won't find
+#                      the existing profile and will try to create a new VM.)
+#   MINIKUBE_DRIVER   (default: hyperv)
+#   MINIKUBE_MEMORY   (default: 6g)
+#   MINIKUBE_CPUS     (default: 4)
 set -euo pipefail
 
-# Named specifically (not just "dev") so it doesn't collide with unrelated
-# k3d clusters that might already exist on the machine for other projects.
-CLUSTER_NAME="${CLUSTER_NAME:-topoloop-dev}"
+MINIKUBE_DRIVER="${MINIKUBE_DRIVER:-hyperv}"
+MINIKUBE_MEMORY="${MINIKUBE_MEMORY:-6g}"
+MINIKUBE_CPUS="${MINIKUBE_CPUS:-4}"
 
-# --- Windows/Docker Desktop quirk: cgroup v1 vs v2 -------------------------
-# k3d's default k3s image (whatever it most recently bundled) may refuse to
-# start on a Docker Desktop-for-Windows host: Docker Desktop's WSL2 VM here
-# reports `Cgroup Version: 1` (`docker info | grep Cgroup`), and current k3s
-# kubelet builds hard-fail startup on cgroup v1 with:
-#   "failed to validate kubelet configuration ... kubelet is configured to
-#    not run on a host using cgroup v1"
-# The kubelet then crash-loops, the server container never reaches the
-# milestone k3d waits for, and `k3d cluster create` times out and rolls
-# back — the create looks like it "just hangs and fails", with no obvious
-# link back to cgroups unless you go read `docker logs <server-container>`.
-#
-# The real fix is enabling cgroup v2 for Docker Desktop's WSL2 VM (a
-# machine-wide `.wslconfig` change + `wsl --shutdown` + Docker Desktop
-# restart) — deliberately NOT done by this script, since it reaches outside
-# this repo and affects every other WSL/Docker workload on the machine, not
-# just Topoloop. Pinning an older k3s image that predates the hard failure
-# is scoped to this cluster only, so that's what we do here instead.
-# Bump this if/when the host's cgroup setup is fixed at the OS level, or if
-# this pin starts trailing k3d too far behind.
-K3S_IMAGE="${K3S_IMAGE:-rancher/k3s:v1.30.6-k3s1}"
+# On Windows the profile lives on D: (see header). Only default this on
+# Windows shells (Git Bash reports msys/cygwin) — on Mac/Linux minikube's
+# own default (~/.minikube) is fine and a D:\ path would be nonsense.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    export MINIKUBE_HOME="${MINIKUBE_HOME:-D:\\minikube}"
+    ;;
+esac
 
 log() { echo "[dev-cluster] $*"; }
 
@@ -52,44 +57,45 @@ require() {
   fi
 }
 
-require docker
-require k3d
+require minikube
 require kubectl
 
-# `docker info` both confirms the CLI can reach a daemon *and* that Docker
-# Desktop's VM is actually up (on Windows/Mac, `docker` can be on PATH while
-# the Desktop app itself is still starting or not running at all).
-if ! docker info >/dev/null 2>&1; then
-  echo "[dev-cluster] Docker daemon is not reachable — is Docker Desktop running?" >&2
+if [ "${1:-}" = "delete" ]; then
+  # The old k3d version of this script supported `delete`. The minikube
+  # cluster is shared with trustloop, so this script deliberately refuses
+  # to tear it down — if you *really* mean it (e.g. the VM is corrupt and
+  # both projects need a fresh start), run `minikube delete` yourself.
+  echo "[dev-cluster] refusing: the default minikube profile is SHARED between topoloop and trustloop (see CLAUDE.md)." >&2
+  echo "[dev-cluster] If you really need to destroy it for both projects, run 'minikube delete' manually." >&2
   exit 1
 fi
 
-if [ "${1:-}" = "delete" ]; then
-  log "deleting cluster '${CLUSTER_NAME}'"
-  k3d cluster delete "$CLUSTER_NAME"
-  exit 0
-fi
-
-# k3d cluster names must be unique per Docker host; check before creating so
-# re-running this script (e.g. after a partial failure elsewhere) is a no-op
-# instead of an error, and so we never clobber a cluster we didn't create.
-if k3d cluster list -o json 2>/dev/null | grep -q "\"name\":\"${CLUSTER_NAME}\""; then
-  log "cluster '${CLUSTER_NAME}' already exists — reusing it"
+# Fast path: if the API server already answers on the 'minikube' context,
+# the cluster is up — no need to invoke `minikube start` at all. (Talking
+# straight to the API server also works for users who can run kubectl but
+# whose shell can't manage Hyper-V VMs — `minikube` lifecycle commands
+# need Hyper-V Administrators membership, plain kubectl does not.)
+if kubectl --context minikube cluster-info >/dev/null 2>&1; then
+  log "shared minikube cluster is already running — reusing it"
 else
-  log "creating k3d cluster '${CLUSTER_NAME}' (k3s image: ${K3S_IMAGE})"
-  # --wait blocks until the k3s server reports ready, so callers don't have
-  # to poll themselves before talking to the API server.
-  k3d cluster create "$CLUSTER_NAME" --image "$K3S_IMAGE" --wait --timeout 120s
+  log "starting shared minikube cluster (driver=${MINIKUBE_DRIVER}, memory=${MINIKUBE_MEMORY}, cpus=${MINIKUBE_CPUS}, MINIKUBE_HOME=${MINIKUBE_HOME:-<minikube default>})"
+  # --memory/--cpus only apply on first-ever creation of the VM; on an
+  # existing profile `minikube start` ignores them and just boots/reconciles
+  # what's there (it warns, harmlessly, if they differ).
+  minikube start \
+    --driver="$MINIKUBE_DRIVER" \
+    --memory="$MINIKUBE_MEMORY" \
+    --cpus="$MINIKUBE_CPUS"
 fi
 
-# `k3d cluster create` already merges kubeconfig and switches context for a
-# freshly-created cluster, but this makes that explicit and idempotent for
-# the "already exists, reusing it" branch above too (e.g. if some other
-# kubectl context was active when this script was re-run).
-k3d kubeconfig merge "$CLUSTER_NAME" --kubeconfig-switch-context >/dev/null
+# `minikube start` already writes the kubeconfig entry and switches the
+# current context, but the fast path above doesn't — make it explicit and
+# idempotent for both branches, so the rest of hack/*.sh (which use the
+# current context) always land on this cluster.
+kubectl config use-context minikube >/dev/null
 
 log "waiting for node to report Ready"
 kubectl wait --for=condition=Ready node --all --timeout=120s
 
-log "cluster '${CLUSTER_NAME}' is up:"
+log "shared minikube cluster is up:"
 kubectl get nodes -o wide

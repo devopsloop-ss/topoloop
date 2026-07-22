@@ -11,7 +11,7 @@ set -euo pipefail
 
 HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "[dev-up] 1/4 — k3d cluster"
+echo "[dev-up] 1/4 — minikube cluster"
 "$HACK_DIR/dev-cluster.sh"
 
 echo

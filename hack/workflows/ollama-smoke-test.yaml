@@ -47,13 +47,15 @@ spec:
       container:
         image: curlimages/curl:8.10.1
         command: ["sh", "-c"]
-        # host.k3d.internal is k3d's built-in DNS alias for "the Docker
-        # Desktop host machine" — injected into the cluster's CoreDNS
-        # config automatically by `k3d cluster create` (see the log line
-        # "Injecting records for hostAliases (incl. host.k3d.internal)..."
-        # during hack/dev-cluster.sh). It's what lets a pod inside the
-        # cluster reach Ollama, which runs as a normal Windows process on
-        # the host, not as anything deployed into the cluster itself.
+        # host.minikube.internal is minikube's built-in DNS alias for "the
+        # machine running minikube" — `minikube start` injects it into the
+        # cluster's CoreDNS ConfigMap (a `hosts { ... }` block pointing at
+        # the host's IP on the Hyper-V virtual switch), so it resolves from
+        # inside pods, not just from the minikube VM itself. It's what lets
+        # a pod inside the cluster reach Ollama, which runs as a normal
+        # Windows process on the host, not as anything deployed into the
+        # cluster itself. (The old k3d setup used the equivalent
+        # host.k3d.internal alias.)
         #
         # -f makes curl exit non-zero on an HTTP error status so a
         # misbehaving Ollama server fails this step loudly instead of the
@@ -61,6 +63,6 @@ spec:
         args:
           - |
             set -eu
-            echo "Calling Ollama at host.k3d.internal:11434 for model {{inputs.parameters.model}} ..."
-            curl -fsS http://host.k3d.internal:11434/api/generate \
+            echo "Calling Ollama at host.minikube.internal:11434 for model {{inputs.parameters.model}} ..."
+            curl -fsS http://host.minikube.internal:11434/api/generate \
               -d "{\"model\": \"{{inputs.parameters.model}}\", \"prompt\": \"{{inputs.parameters.prompt}}\", \"stream\": false}"
