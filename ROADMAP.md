@@ -19,7 +19,7 @@
 
 Scope is deliberately narrow: prove the compile-and-run loop works before building breadth.
 
-- [ ] `Topology` and `Run` CRDs defined and installable via our own Helm chart (not `make install`/raw `kubectl apply` — consistent with Phase 0)
+- [x] `Topology` and `Run` CRDs defined and installable via our own Helm chart (not `make install`/raw `kubectl apply` — consistent with Phase 0)
 - [ ] Go operator (controller-runtime) that watches `Run` objects and reconciles them
 - [ ] Compiler: sequential topology (only) → valid Argo `Workflow` spec, submitted to the cluster
 - [ ] Each topology step runs as its own pod, calls the local Ollama model, passes its output to the next step

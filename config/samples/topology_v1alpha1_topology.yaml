@@ -1,0 +1,26 @@
+apiVersion: topology.topoloop.dev/v1alpha1
+kind: Topology
+metadata:
+  labels:
+    app.kubernetes.io/name: topoloop
+    app.kubernetes.io/managed-by: kustomize
+  name: topology-sample
+spec:
+  # Sequential is the only shape a Run can actually execute as of Phase 1 --
+  # see ROADMAP.md. This sample mirrors the "summarize -> critique -> refine"
+  # example the roadmap names as the Phase 1 target (built out fully in a
+  # later ticket -- this scaffold ticket just needs a schema-valid sample).
+  shape: Sequential
+  steps:
+    - name: summarize
+      agent:
+        model: llama3.2:3b
+        instructions: Summarize the input text in 3 bullet points.
+    - name: critique
+      agent:
+        model: llama3.2:3b
+        instructions: Critique the previous summary for accuracy and clarity.
+    - name: refine
+      agent:
+        model: llama3.2:3b
+        instructions: Rewrite the summary, addressing the critique.

@@ -1,0 +1,23 @@
+apiVersion: v2
+name: topoloop
+description: >-
+  Topoloop CRDs (Topology, Run). Installs the Custom Resource Definitions
+  that make `Topology` and `Run` objects the Kubernetes API server knows
+  about -- see CLAUDE.md ("Helm, not raw kubectl apply") for why this
+  exists as a chart at all instead of `make install`/`kubectl apply -k`.
+
+  Scope note (ticket #2, Phase 1): this chart currently installs only the
+  CRDs. The operator (controller-runtime manager in cmd/main.go) has no
+  real reconciliation logic yet -- see ROADMAP.md tickets #3/#4 -- so
+  there is nothing worth deploying as an in-cluster Deployment via this
+  chart yet. CLAUDE.md's standing rule ("later the operator itself" gets
+  installed via Helm) anticipates that as a follow-up once the manager
+  does something. For this ticket, the manager is verified by running it
+  directly against the cluster (out-of-cluster, via kubeconfig), not by
+  deploying it through this chart.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/devopsloop-ss/topoloop
+sources:
+  - https://github.com/devopsloop-ss/topoloop

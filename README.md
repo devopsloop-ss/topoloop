@@ -46,9 +46,46 @@ Run the pieces individually if you want more control:
 | `hack/pull-ollama-model.sh` | Ensure Ollama is running and has the model pulled. |
 | `hack/verify.sh` | Submit `hack/workflows/ollama-smoke-test.yaml` and confirm it succeeds. |
 
+### Phase 1: Topology/Run CRDs
+
+The `Topology` and `Run` Custom Resource Definitions (see ROADMAP.md Phase 1) install via their own Helm chart, `charts/topoloop/` — same "Helm, not raw `kubectl apply`" rule as Argo above (see CLAUDE.md):
+
+```sh
+helm install topoloop charts/topoloop
+kubectl get crds | grep topoloop.dev
+kubectl explain topology
+kubectl explain run
+```
+
+Try the samples (a Topology doesn't do anything by itself yet — there's no reconciler with real logic until ROADMAP.md ticket #3 — but they round-trip through the API server against the real schema):
+
+```sh
+kubectl apply -f config/samples/topology_v1alpha1_topology.yaml
+kubectl apply -f config/samples/topology_v1alpha1_run.yaml
+kubectl get topology
+kubectl get run
+```
+
+To run the controller-runtime manager locally against whatever cluster your kubeconfig currently points at (out-of-cluster, via `go run` — this is a scaffold, not a container image yet):
+
+```sh
+go run ./cmd
+```
+
+Its reconcilers are stubs — they log that they saw a `Topology`/`Run` event and return, nothing more (see internal/controller/*.go for why, and ROADMAP.md tickets #3/#4 for what's coming).
+
+If you change `api/v1alpha1/*_types.go`, regenerate both the CRD manifests and the Helm chart copies of them with:
+
+```sh
+hack/sync-crds-to-chart.sh
+```
+
 ### Windows/Docker Desktop quirks hit along the way
 
 - **k3d cluster creation timing out on Docker Desktop's WSL2 backend, with the log stuck at "Injecting records for hostAliases... Failed Cluster Start... waiting for log line `cluster dns configmap`":** the actual cause doesn't show up in that log line at all — it's the k3s kubelet crash-looping because Docker Desktop's WSL2 VM presents `cgroup v1` (`docker info | grep Cgroup`), and current k3s builds hard-fail startup on cgroup v1. The proper fix (forcing cgroup v2 via a machine-wide `.wslconfig` + `wsl --shutdown` + Docker Desktop restart) is out of scope for a repo script — it's a host-wide change, not a Topoloop-specific one. `hack/dev-cluster.sh` instead pins an older k3s image (`rancher/k3s:v1.30.6-k3s1`, predates the hard failure) via k3d's `--image` flag, scoped to just this cluster. If you've already fixed cgroups at the OS level, feel free to override with `K3S_IMAGE=rancher/k3s:latest hack/dev-cluster.sh` (or just drop the pin in the script).
 - **Reaching Ollama (running on the Windows host, not in the cluster) from inside an Argo Workflow pod:** use `host.k3d.internal` — k3d auto-injects this DNS name into the cluster pointing at the Docker Desktop host, specifically for this "reach a service running on the host machine" case. Plain `host.docker.internal` is not guaranteed to resolve inside pods (it's a Docker-level container convenience, not a Kubernetes/CoreDNS one).
 - **The Helm chart's default RBAC doesn't let workflow pods run:** unlike the upstream `quick-start-minimal` manifest (which grants the namespace's `default` ServiceAccount permission to run workflows), the `argo-workflows` Helm chart creates a dedicated `argo-workflow` ServiceAccount that's off by default (`workflow.serviceAccount.create: false`) and only wires up RBAC for the namespace(s) listed in `controller.workflowNamespaces` (default: `[default]`, not `argo`). `hack/argo-values.yaml` turns the ServiceAccount on and points `workflowNamespaces` at `argo`; every submitted Workflow (see `hack/workflows/ollama-smoke-test.yaml`) sets `spec.serviceAccountName: argo-workflow` to use it. Without both halves of this, workflow pods hang instead of completing — the emissary executor's `wait` container can't patch pod status without API access.
 - **A model silently pulled/verified being the wrong one:** if your shell already has `OLLAMA_MODEL`/`OLLAMA_HOST` exported for unrelated reasons (e.g. another project's tooling), a naive `${OLLAMA_MODEL:-llama3.2:3b}` default silently defers to that ambient value instead. `hack/pull-ollama-model.sh` uses `TOPOLOOP_OLLAMA_MODEL`/`TOPOLOOP_OLLAMA_HOST` instead, specifically to avoid colliding with whatever else might already be set in your environment.
+- **No `make` on a stock Windows/Git Bash setup:** the kubebuilder-scaffolded `Makefile` assumes `make` is on PATH, which it usually isn't on Windows (and installing it via `choco install make` needs admin rights this repo doesn't assume you have). Every `make <target>` this README/CLAUDE.md mentions has a manual equivalent — e.g. `make manifests` is `./bin/controller-gen rbac:roleName=manager-role crd webhook paths="./api/v1alpha1/..." paths="./internal/controller/..." paths="./cmd/..." output:crd:artifacts:config=config/crd/bases` (see the `MANIFEST_PATHS` comment in the Makefile) — but if you do have `make` (e.g. via WSL, or it's already on PATH), the Makefile targets work as-is.
+- **`controller-gen paths="./..."` failing on Windows with `no Go files in <dir>`:** this kubebuilder layout deliberately keeps no `.go` files at the module root or directly in `api/`/`internal/` (only in their leaf subdirectories, e.g. `api/v1alpha1/`). controller-gen's package loader hard-errors on that on Windows instead of just skipping the directory like it does on Linux/Mac. The Makefile's `MANIFEST_PATHS` variable lists each leaf package directory explicitly instead of relying on a single glob, which works on every OS.
+- **`go test ./internal/...` (envtest) always fails in `[AfterSuite]` with `not supported by windows`:** envtest shuts down the `etcd`/`kube-apiserver` test binaries by sending them a process signal, which Go's `os.Process.Signal` doesn't support on Windows at all (not an envtest-specific bug). The tests themselves still run and their pass/fail is meaningful — only the teardown step fails, and it can leave `etcd.exe`/`kube-apiserver.exe` processes running in Task Manager for you to end manually. This is an upstream controller-runtime/Windows limitation, not something this repo works around.
