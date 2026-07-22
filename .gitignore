@@ -1,0 +1,17 @@
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+vendor/
+
+# Local k3d / kube
+kubeconfig*.yaml
+*.local.yaml
+
+# Editor/OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
