@@ -10,10 +10,10 @@
 
 ## Phase 0 — Environment
 
-- [ ] k3d cluster creation scripted and checked into the repo (`hack/dev-cluster.sh` or similar) — reproducible from a clean machine
-- [ ] Argo Workflows installed into the cluster (Helm or manifest, scripted)
-- [ ] Ollama running locally with one small model pulled (e.g. a 7-8B instruct model that fits comfortably in 12GB VRAM)
-- **Done when:** a fresh clone + one script gets from nothing to "cluster up, Argo installed, Ollama answering a test prompt"
+- [x] k3d cluster creation scripted and checked into the repo (`hack/dev-cluster.sh` or similar) — reproducible from a clean machine
+- [x] Argo Workflows installed into the cluster (Helm or manifest, scripted)
+- [x] Ollama running locally with one small model pulled (e.g. a 7-8B instruct model that fits comfortably in 12GB VRAM) — went with `llama3.2:3b`, small enough to pull/iterate on fast; nothing stops swapping in a bigger model later
+- **Done when:** a fresh clone + one script gets from nothing to "cluster up, Argo installed, Ollama answering a test prompt" — verified via `hack/dev-up.sh` end to end, including a real Argo Workflow pod calling Ollama and getting a response back (see README Quickstart)
 
 ## Phase 1 — MVP: one topology, end to end
 

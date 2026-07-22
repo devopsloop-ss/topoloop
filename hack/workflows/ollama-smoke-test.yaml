@@ -1,0 +1,55 @@
+# Phase 0 verification workflow — not a Topoloop example topology (those
+# start in Phase 1, see ROADMAP.md and examples/), just a minimal Argo
+# Workflow used by hack/verify.sh to prove the full path actually works:
+# Argo Workflow submitted -> controller schedules a pod -> pod reaches the
+# Ollama server running on the Windows host -> a real model answers.
+#
+# `generateName` (rather than a fixed `name`) so hack/verify.sh can be run
+# repeatedly without deleting the previous run's Workflow object first.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: ollama-smoke-test-
+  namespace: argo
+spec:
+  entrypoint: ask-ollama
+  # Belt-and-suspenders cleanup: completed smoke-test workflows and their
+  # pods aren't useful to keep around, so let Argo garbage-collect them a
+  # couple of minutes after they finish rather than accumulating clutter
+  # every time hack/verify.sh runs.
+  ttlStrategy:
+    secondsAfterCompletion: 120
+  arguments:
+    parameters:
+      # Same default model hack/pull-ollama-model.sh pulls — override with
+      # `-p model=<other-tag>` at submit time if you've pulled something else.
+      - name: model
+        value: "llama3.2:3b"
+      - name: prompt
+        value: "Reply with exactly one word: PONG"
+  templates:
+    - name: ask-ollama
+      inputs:
+        parameters:
+          - name: model
+          - name: prompt
+      container:
+        image: curlimages/curl:8.10.1
+        command: ["sh", "-c"]
+        # host.k3d.internal is k3d's built-in DNS alias for "the Docker
+        # Desktop host machine" — injected into the cluster's CoreDNS
+        # config automatically by `k3d cluster create` (see the log line
+        # "Injecting records for hostAliases (incl. host.k3d.internal)..."
+        # during hack/dev-cluster.sh). It's what lets a pod inside the
+        # cluster reach Ollama, which runs as a normal Windows process on
+        # the host, not as anything deployed into the cluster itself.
+        #
+        # -f makes curl exit non-zero on an HTTP error status so a
+        # misbehaving Ollama server fails this step loudly instead of the
+        # workflow "succeeding" with an empty/error body.
+        args:
+          - |
+            set -eu
+            echo "Calling Ollama at host.k3d.internal:11434 for model {{inputs.parameters.model}} ..."
+            curl -fsS http://host.k3d.internal:11434/api/generate \
+              -d "{\"model\": \"{{inputs.parameters.model}}\", \"prompt\": \"{{inputs.parameters.prompt}}\", \"stream\": false}"
