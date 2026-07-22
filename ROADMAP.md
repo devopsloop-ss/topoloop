@@ -11,15 +11,15 @@
 ## Phase 0 — Environment
 
 - [ ] k3d cluster creation scripted and checked into the repo (`hack/dev-cluster.sh` or similar) — reproducible from a clean machine
-- [ ] Argo Workflows installed into the cluster (Helm or manifest, scripted)
-- [ ] Ollama running locally with one small model pulled (e.g. a 7-8B instruct model that fits comfortably in 12GB VRAM)
-- **Done when:** a fresh clone + one script gets from nothing to "cluster up, Argo installed, Ollama answering a test prompt"
+- [ ] Argo Workflows installed into the cluster via its official Helm chart (`argo/argo-helm`), not raw `kubectl apply` — see CLAUDE.md
+- [ ] Ollama running locally (native Windows process, not containerized — see CLAUDE.md) with one small model pulled (e.g. a 7-8B instruct model that fits comfortably in 12GB VRAM)
+- **Done when:** a fresh clone + one script gets from nothing to "cluster up, Argo installed via Helm, Ollama answering a test prompt"
 
 ## Phase 1 — MVP: one topology, end to end
 
 Scope is deliberately narrow: prove the compile-and-run loop works before building breadth.
 
-- [ ] `Topology` and `Run` CRDs defined and installable (`make install` or a Helm chart)
+- [ ] `Topology` and `Run` CRDs defined and installable via our own Helm chart (not `make install`/raw `kubectl apply` — consistent with Phase 0)
 - [ ] Go operator (controller-runtime) that watches `Run` objects and reconciles them
 - [ ] Compiler: sequential topology (only) → valid Argo `Workflow` spec, submitted to the cluster
 - [ ] Each topology step runs as its own pod, calls the local Ollama model, passes its output to the next step
