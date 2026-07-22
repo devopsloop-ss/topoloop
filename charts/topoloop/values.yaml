@@ -1,0 +1,6 @@
+# No configurable values yet -- this chart currently only installs the
+# Topology/Run CustomResourceDefinitions (see Chart.yaml's scope note),
+# which have no install-time parameters of their own. This file exists so
+# `helm install`/`helm template` behave normally (an absent values.yaml is
+# valid too, but an explicit empty one signals "checked, deliberately
+# empty" rather than "forgotten").

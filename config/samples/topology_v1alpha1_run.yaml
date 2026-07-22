@@ -1,0 +1,17 @@
+apiVersion: topology.topoloop.dev/v1alpha1
+kind: Run
+metadata:
+  labels:
+    app.kubernetes.io/name: topoloop
+    app.kubernetes.io/managed-by: kustomize
+  name: run-sample
+spec:
+  # References the Topology in config/samples/topology_v1alpha1_topology.yaml.
+  # Nothing reconciles this yet in this scaffold ticket (#2) -- ticket #3's
+  # controller is what will actually resolve topologyRef and submit an Argo
+  # Workflow for it.
+  topologyRef:
+    name: topology-sample
+  input: |
+    Kubernetes is an open-source system for automating deployment, scaling,
+    and management of containerized applications.

@@ -1,0 +1,239 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: runs.topology.topoloop.dev
+spec:
+  group: topology.topoloop.dev
+  names:
+    kind: Run
+    listKind: RunList
+    plural: runs
+    singular: run
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.topologyRef.name
+      name: Topology
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Run is the Schema for the runs API. A Run is a single submission of a
+          Topology for actual execution -- this is the object a real reconciler
+          (ticket #3) watches and drives: resolving spec.topologyRef, compiling it
+          to an Argo Workflow (ticket #4), submitting that Workflow, and reflecting
+          its progress back into status as the Workflow runs.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Run
+            properties:
+              input:
+                description: |-
+                  input is the free-form text handed to the first step of the
+                  topology when execution starts (e.g. the document to summarize).
+                  Kept as a plain string rather than structured data for Phase 1 --
+                  see ROADMAP.md's Phase 1 scope, which is one working sequential
+                  example, not a general data-passing model between steps.
+                type: string
+              topologyRef:
+                description: |-
+                  topologyRef points at the Topology this Run executes. The controller
+                  (ticket #3) resolves this reference at reconcile time -- there is no
+                  admission webhook enforcing that the referenced Topology exists yet,
+                  so it's valid to create a Run before its Topology exists; it will
+                  simply stay unresolved (and eventually be reported as failed/pending
+                  in status) until the reference resolves.
+                properties:
+                  name:
+                    description: |-
+                      name is the name of the Topology object, in the same namespace as
+                      the Run that references it (Run is a namespaced resource -- see the
+                      Run type below).
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - topologyRef
+            type: object
+          status:
+            description: status defines the observed state of Run
+            properties:
+              completionTime:
+                description: |-
+                  completionTime is when the Run reached a terminal phase (Succeeded
+                  or Failed).
+                format: date-time
+                type: string
+              conditions:
+                description: |-
+                  conditions represent the current state of the Run resource.
+                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
+
+                  Standard condition types include:
+                  - "Available": the resource is fully functional
+                  - "Progressing": the resource is being created or updated
+                  - "Degraded": the resource failed to reach or maintain its desired state
+
+                  The status of each condition is one of True, False, or Unknown.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: |-
+                  observedGeneration is the .metadata.generation the controller last
+                  finished reconciling -- see the identical field on TopologyStatus
+                  for why this matters.
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  phase summarizes overall Run progress; see the RunPhase constants
+                  above.
+                enum:
+                - Pending
+                - Running
+                - Succeeded
+                - Failed
+                type: string
+              startTime:
+                description: |-
+                  startTime is when the controller first began executing this Run
+                  (i.e. when it submitted the underlying Argo Workflow).
+                format: date-time
+                type: string
+              steps:
+                description: |-
+                  steps reports per-step progress and output, ordered the same way as
+                  the referenced Topology's spec.steps.
+                items:
+                  description: |-
+                    StepResult records what happened for one Topology step during a Run.
+                    This scaffold ticket (#2) ships no reconciler logic that populates these
+                    -- that's ticket #3 -- but the field exists now so `kubectl get run` /
+                    `kubectl describe run` (ROADMAP.md's Phase 1 "status visible" acceptance
+                    criterion) has somewhere to surface per-step progress once that
+                    reconciler exists.
+                  properties:
+                    name:
+                      description: |-
+                        name matches the TopologyStep.Name (see topology_types.go) this
+                        result corresponds to.
+                      minLength: 1
+                      type: string
+                    output:
+                      description: |-
+                        output is the text this step's agent produced, once it has
+                        completed. For a Sequential topology, this becomes part of the next
+                        step's model request (see AgentSpec.Instructions in
+                        topology_types.go).
+                      type: string
+                    phase:
+                      description: |-
+                        phase is this individual step's own lifecycle state, using the same
+                        small vocabulary as the Run's overall phase.
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              workflowName:
+                description: |-
+                  workflowName is the name of the Argo Workflow object this Run was
+                  compiled into and submitted as (ticket #3/#4's job). Empty until a
+                  controller that actually does that submission exists and runs.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
