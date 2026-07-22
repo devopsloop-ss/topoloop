@@ -10,6 +10,10 @@ vendor/
 kubeconfig*.yaml
 *.local.yaml
 
+# hack/pull-ollama-model.sh's fallback `ollama serve` log, when it has to
+# start the server itself instead of finding one already running
+hack/.ollama-serve.log
+
 # Editor/OS
 .DS_Store
 Thumbs.db
