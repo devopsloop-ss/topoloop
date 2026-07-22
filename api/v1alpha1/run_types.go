@@ -58,23 +58,47 @@ type RunSpec struct {
 }
 
 // RunPhase is a coarse, human-readable summary of where a Run is in its
-// lifecycle. It deliberately mirrors the small state machine Argo Workflows
-// itself uses (Pending/Running/Succeeded/Failed), since a Run's phase is
-// ultimately derived from the Argo Workflow that ticket #3's controller
-// compiles the Run's Topology into and submits on the Run's behalf.
+// lifecycle. Some of these phases are owned by this repo's own reconciler
+// (ticket #3: Pending/Validating/Ready/Failed, driven entirely by whether
+// spec.topologyRef resolves to a valid Topology -- no Argo interaction at
+// all); the rest mirror the small state machine Argo Workflows itself uses,
+// and are only ever set once ticket #4's compiler actually submits a
+// Workflow on the Run's behalf (Running/Succeeded, and Failed again for a
+// Workflow that fails at runtime rather than at validation time).
 type RunPhase string
 
 const (
-	// RunPhasePending means the controller has not yet submitted an Argo
-	// Workflow for this Run (e.g. still resolving topologyRef).
+	// RunPhasePending means the controller has observed this Run but has
+	// not yet started resolving spec.topologyRef. This is the first phase
+	// ticket #3's reconciler ever writes -- see its Reconcile doc comment
+	// in run_controller.go for why it's a distinct, persisted step rather
+	// than folded into RunPhaseValidating.
 	RunPhasePending RunPhase = "Pending"
+
+	// RunPhaseValidating means the controller is actively resolving
+	// spec.topologyRef and checking that the referenced Topology is
+	// well-formed (e.g. step names are unique -- see
+	// TopologyStep.Name's comment in topology_types.go for why the schema
+	// itself can't enforce that).
+	RunPhaseValidating RunPhase = "Validating"
+
+	// RunPhaseReady means spec.topologyRef resolved to a valid Topology.
+	// This is as far as ticket #3's reconciler takes a Run on its own --
+	// deliberately stopping short of RunPhaseRunning, which would imply an
+	// Argo Workflow was actually submitted (ticket #4's job, not this
+	// one's).
+	RunPhaseReady RunPhase = "Ready"
+
 	// RunPhaseRunning means an Argo Workflow has been submitted and is
-	// still executing.
+	// still executing. Reserved for ticket #4 -- nothing in ticket #3 sets
+	// this.
 	RunPhaseRunning RunPhase = "Running"
-	// RunPhaseSucceeded means every step completed successfully.
+	// RunPhaseSucceeded means every step completed successfully. Reserved
+	// for ticket #4 -- nothing in ticket #3 sets this.
 	RunPhaseSucceeded RunPhase = "Succeeded"
-	// RunPhaseFailed means the Run's Argo Workflow (or resolving its
-	// Topology reference) failed.
+	// RunPhaseFailed means either spec.topologyRef failed to resolve or
+	// validate (ticket #3), or, later, a submitted Argo Workflow itself
+	// failed at runtime (ticket #4).
 	RunPhaseFailed RunPhase = "Failed"
 )
 
@@ -92,7 +116,7 @@ type StepResult struct {
 
 	// phase is this individual step's own lifecycle state, using the same
 	// small vocabulary as the Run's overall phase.
-	// +kubebuilder:validation:Enum=Pending;Running;Succeeded;Failed
+	// +kubebuilder:validation:Enum=Pending;Validating;Ready;Running;Succeeded;Failed
 	// +optional
 	Phase RunPhase `json:"phase,omitempty"`
 
@@ -108,7 +132,7 @@ type StepResult struct {
 type RunStatus struct {
 	// phase summarizes overall Run progress; see the RunPhase constants
 	// above.
-	// +kubebuilder:validation:Enum=Pending;Running;Succeeded;Failed
+	// +kubebuilder:validation:Enum=Pending;Validating;Ready;Running;Succeeded;Failed
 	// +optional
 	Phase RunPhase `json:"phase,omitempty"`
 

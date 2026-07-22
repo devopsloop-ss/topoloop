@@ -57,7 +57,7 @@ kubectl explain topology
 kubectl explain run
 ```
 
-Try the samples (a Topology doesn't do anything by itself yet — there's no reconciler with real logic until ROADMAP.md ticket #3 — but they round-trip through the API server against the real schema):
+Try the samples (a Topology is still a passive definition with no reconciler logic of its own — it's Runs that reconcile against it; see ROADMAP.md ticket #4 for the Topology-to-Argo-Workflow compiler still to come):
 
 ```sh
 kubectl apply -f config/samples/topology_v1alpha1_topology.yaml
@@ -72,7 +72,7 @@ To run the controller-runtime manager locally against whatever cluster your kube
 go run ./cmd
 ```
 
-Its reconcilers are stubs — they log that they saw a `Topology`/`Run` event and return, nothing more (see internal/controller/*.go for why, and ROADMAP.md tickets #3/#4 for what's coming).
+The `Run` reconciler is real as of ticket #3: it resolves and validates `spec.topologyRef`, drives `status.phase` through `Pending` → `Validating` → `Ready`/`Failed`, and requeues purely via watches (its own status updates, plus a watch on `Topology` so a Run self-heals once a missing/invalid `Topology` is created or fixed) — no polling. It deliberately stops at `Ready`; nothing gets submitted to Argo yet, that's ticket #4. The `Topology` reconciler is still a stub — a `Topology` has no independent behavior of its own to reconcile (see internal/controller/topology_controller.go).
 
 If you change `api/v1alpha1/*_types.go`, regenerate both the CRD manifests and the Helm chart copies of them with:
 
