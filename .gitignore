@@ -6,7 +6,7 @@
 *.out
 vendor/
 
-# Local k3d / kube
+# Local kube
 kubeconfig*.yaml
 *.local.yaml
 
