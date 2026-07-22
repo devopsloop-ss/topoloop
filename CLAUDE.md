@@ -11,8 +11,8 @@ Supplements the workspace-root `CLAUDE.md` (loaded automatically as ancestor con
 
 ## Local dev target
 
-- k3d on Docker Desktop, not kind (kind is for CI compatibility testing, not a daily-driver local cluster — see `plan/products/topoloop/v1-overview.md` in the private planning repo for the resource-usage reasoning).
-- Ollama runs natively on the Windows host, not containerized — GPU passthrough into a container on Windows (WSL2 → Docker Desktop → NVIDIA Container Toolkit → a k3s GPU device plugin) is a real chain of fragile plumbing for no MVP-stage benefit. Pods reach it via k3d's `host.k3d.internal` DNS alias. Revisit only if there's a concrete reason to containerize it later.
+- **minikube with the Hyper-V driver** (`minikube start --driver=hyperv`), `MINIKUBE_HOME=D:\minikube` (VM storage on D: — C: is nearly full). Replaced k3d-on-Docker-Desktop on 2026-07-22 after repeated Docker Desktop engine wedging; Docker Desktop and WSL2 are no longer part of this stack. Images get into the cluster via `minikube image load` (or build against `minikube docker-env`).
+- Ollama runs natively on the Windows host, not containerized — GPU passthrough into a container on Windows is a chain of fragile plumbing for no MVP-stage benefit. Pods reach it via minikube's `host.minikube.internal` DNS alias. Revisit only if there's a concrete reason to containerize it later.
 - MVP has no UI — YAML + `kubectl`/`helm` only. Don't build UI scaffolding before the MVP execution loop works end to end.
 
 ## Working a ticket
