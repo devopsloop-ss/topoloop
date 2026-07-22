@@ -172,6 +172,8 @@ spec:
                   above.
                 enum:
                 - Pending
+                - Validating
+                - Ready
                 - Running
                 - Succeeded
                 - Failed
@@ -214,6 +216,8 @@ spec:
                         small vocabulary as the Run's overall phase.
                       enum:
                       - Pending
+                      - Validating
+                      - Ready
                       - Running
                       - Succeeded
                       - Failed
