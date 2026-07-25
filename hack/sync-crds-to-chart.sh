@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerates the CRD manifests from api/v1alpha1/*_types.go (via
-# controller-gen) and copies the result into charts/topoloop/templates/crds/
+# controller-gen) and copies the result into charts/weaverloop/templates/crds/
 # -- our Helm chart is how CRDs actually get installed into a cluster (see
-# CLAUDE.md, "Helm, not raw kubectl apply"), and charts/topoloop/templates/
+# CLAUDE.md, "Helm, not raw kubectl apply"), and charts/weaverloop/templates/
 # is a plain copy of config/crd/bases/, not a symlink or generated-at-
 # install-time thing, so it has to be kept in sync explicitly whenever the
 # Go types change.
@@ -16,7 +16,7 @@
 #      MANIFEST_PATHS comment in the Makefile for why this uses explicit
 #      per-directory paths instead of a single "./..." on Windows).
 #   2. Prepends a short "generated, don't hand-edit" header and copies each
-#      file into charts/topoloop/templates/crds/.
+#      file into charts/weaverloop/templates/crds/.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -71,11 +71,11 @@ sync_one() {
   log "wrote $dst"
 }
 
-sync_one config/crd/bases/topology.topoloop.dev_topologies.yaml \
-  charts/topoloop/templates/crds/topology.yaml \
+sync_one config/crd/bases/topology.weaverloop.dev_topologies.yaml \
+  charts/weaverloop/templates/crds/topology.yaml \
   api/v1alpha1/topology_types.go
-sync_one config/crd/bases/topology.topoloop.dev_runs.yaml \
-  charts/topoloop/templates/crds/run.yaml \
+sync_one config/crd/bases/topology.weaverloop.dev_runs.yaml \
+  charts/weaverloop/templates/crds/run.yaml \
   api/v1alpha1/run_types.go
 
-log "done -- review the diff, then helm lint/helm template charts/topoloop to sanity-check"
+log "done -- review the diff, then helm lint/helm template charts/weaverloop to sanity-check"

@@ -24,7 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // TopologyReconciler reconciles a Topology object
@@ -33,9 +33,9 @@ type TopologyReconciler struct {
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=topologies,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=topologies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=topologies/finalizers,verbs=update
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=topologies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=topologies/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=topologies/finalizers,verbs=update
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.

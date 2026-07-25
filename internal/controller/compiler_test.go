@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // compileWorkflow is a pure function (no cluster access -- see its doc
@@ -261,17 +261,17 @@ func TestCompileWorkflow_SequentialChainsStepsInOrder(t *testing.T) {
 			value, _, _ := unstructured.NestedString(e, "value")
 			env[name] = value
 		}
-		if env["TOPOLOOP_MODEL"] != "{{inputs.parameters.model}}" {
-			t.Errorf("step[%d] TOPOLOOP_MODEL env = %q, want the inputs.parameters.model placeholder", i, env["TOPOLOOP_MODEL"])
+		if env["WEAVERLOOP_MODEL"] != "{{inputs.parameters.model}}" {
+			t.Errorf("step[%d] WEAVERLOOP_MODEL env = %q, want the inputs.parameters.model placeholder", i, env["WEAVERLOOP_MODEL"])
 		}
-		if env["TOPOLOOP_INSTRUCTIONS"] != "{{inputs.parameters.instructions}}" {
-			t.Errorf("step[%d] TOPOLOOP_INSTRUCTIONS env = %q, want the inputs.parameters.instructions placeholder", i, env["TOPOLOOP_INSTRUCTIONS"])
+		if env["WEAVERLOOP_INSTRUCTIONS"] != "{{inputs.parameters.instructions}}" {
+			t.Errorf("step[%d] WEAVERLOOP_INSTRUCTIONS env = %q, want the inputs.parameters.instructions placeholder", i, env["WEAVERLOOP_INSTRUCTIONS"])
 		}
-		if env["TOPOLOOP_CONTEXT"] != "{{inputs.parameters.context}}" {
-			t.Errorf("step[%d] TOPOLOOP_CONTEXT env = %q, want the inputs.parameters.context placeholder", i, env["TOPOLOOP_CONTEXT"])
+		if env["WEAVERLOOP_CONTEXT"] != "{{inputs.parameters.context}}" {
+			t.Errorf("step[%d] WEAVERLOOP_CONTEXT env = %q, want the inputs.parameters.context placeholder", i, env["WEAVERLOOP_CONTEXT"])
 		}
-		if env["TOPOLOOP_OLLAMA_HOST"] != defaultOllamaHost {
-			t.Errorf("step[%d] TOPOLOOP_OLLAMA_HOST env = %q, want %q", i, env["TOPOLOOP_OLLAMA_HOST"], defaultOllamaHost)
+		if env["WEAVERLOOP_OLLAMA_HOST"] != defaultOllamaHost {
+			t.Errorf("step[%d] WEAVERLOOP_OLLAMA_HOST env = %q, want %q", i, env["WEAVERLOOP_OLLAMA_HOST"], defaultOllamaHost)
 		}
 	}
 }
@@ -338,9 +338,9 @@ func TestCompileWorkflow_OptionsOverrideDefaults(t *testing.T) {
 
 	stepTemplate := templates[stepTemplateName(0)]
 	envList, _, _ := unstructured.NestedSlice(stepTemplate, "script", "env")
-	host := namedParamValue(t, envList, "TOPOLOOP_OLLAMA_HOST")
+	host := namedParamValue(t, envList, "WEAVERLOOP_OLLAMA_HOST")
 	if host != opts.OllamaHost {
-		t.Errorf("TOPOLOOP_OLLAMA_HOST env = %q, want overridden host %q", host, opts.OllamaHost)
+		t.Errorf("WEAVERLOOP_OLLAMA_HOST env = %q, want overridden host %q", host, opts.OllamaHost)
 	}
 }
 

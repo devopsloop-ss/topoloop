@@ -33,7 +33,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 	// +kubebuilder:scaffold:imports
 )
 

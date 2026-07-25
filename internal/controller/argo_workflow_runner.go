@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // ArgoWorkflowRunner is the production WorkflowRunner (see
@@ -55,24 +55,24 @@ type ArgoWorkflowRunner struct {
 }
 
 // NewArgoWorkflowRunnerFromEnv builds an ArgoWorkflowRunner from the
-// TOPOLOOP_ARGO_NAMESPACE / TOPOLOOP_ARGO_SERVICE_ACCOUNT /
-// TOPOLOOP_OLLAMA_HOST / TOPOLOOP_DEFAULT_MODEL environment variables,
+// WEAVERLOOP_ARGO_NAMESPACE / WEAVERLOOP_ARGO_SERVICE_ACCOUNT /
+// WEAVERLOOP_OLLAMA_HOST / WEAVERLOOP_DEFAULT_MODEL environment variables,
 // falling back to CompileOptions.withDefaults' package defaults for
 // whichever are unset -- called once from cmd/main.go at manager startup.
 //
-// The TOPOLOOP_ prefix (rather than, say, plain OLLAMA_HOST) follows the
+// The WEAVERLOOP_ prefix (rather than, say, plain OLLAMA_HOST) follows the
 // same reasoning hack/pull-ollama-model.sh's README section documents for
-// TOPOLOOP_OLLAMA_MODEL/TOPOLOOP_OLLAMA_HOST there: an ambient OLLAMA_HOST
+// WEAVERLOOP_OLLAMA_MODEL/WEAVERLOOP_OLLAMA_HOST there: an ambient OLLAMA_HOST
 // already exported in a developer's shell for unrelated tooling shouldn't
 // silently redirect where this controller submits real cluster workloads.
 func NewArgoWorkflowRunnerFromEnv(c client.Client) *ArgoWorkflowRunner {
 	return &ArgoWorkflowRunner{
 		Client: c,
 		Options: CompileOptions{
-			Namespace:          os.Getenv("TOPOLOOP_ARGO_NAMESPACE"),
-			ServiceAccountName: os.Getenv("TOPOLOOP_ARGO_SERVICE_ACCOUNT"),
-			OllamaHost:         os.Getenv("TOPOLOOP_OLLAMA_HOST"),
-			DefaultModel:       os.Getenv("TOPOLOOP_DEFAULT_MODEL"),
+			Namespace:          os.Getenv("WEAVERLOOP_ARGO_NAMESPACE"),
+			ServiceAccountName: os.Getenv("WEAVERLOOP_ARGO_SERVICE_ACCOUNT"),
+			OllamaHost:         os.Getenv("WEAVERLOOP_OLLAMA_HOST"),
+			DefaultModel:       os.Getenv("WEAVERLOOP_DEFAULT_MODEL"),
 		},
 	}
 }
@@ -147,7 +147,7 @@ func (r *ArgoWorkflowRunner) Status(ctx context.Context, workflowName string) (W
 
 // mapWorkflowPhase translates Argo's own workflow-level phase strings (see
 // https://argoproj.github.io/argo-workflows/fields/#workflowphase) into
-// Topoloop's RunPhase vocabulary. Argo's "" and "Pending" both mean
+// Weaverloop's RunPhase vocabulary. Argo's "" and "Pending" both mean
 // "created but not yet actually running any step container" -- mapped to
 // RunPhaseRunning rather than introducing a distinction Run.status.phase's
 // CRD-validated enum (run_types.go) doesn't have room for; the Run only

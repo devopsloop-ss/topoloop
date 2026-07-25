@@ -48,7 +48,7 @@ import (
 //
 // Field/JSON-tag names below match the upstream Argo Workflow CRD schema
 // exactly (see https://argoproj.github.io/argo-workflows/fields/) so the
-// resulting object is a valid Workflow, not a Topoloop invention.
+// resulting object is a valid Workflow, not a Weaverloop invention.
 
 // workflowGVK identifies the argoproj.io/v1alpha1 Workflow CustomResource
 // -- installed into the cluster by Argo's own Helm chart (see
@@ -75,7 +75,7 @@ type argoWorkflow struct {
 // argoWorkflowSpec is the subset of Workflow.spec this compiler populates.
 type argoWorkflowSpec struct {
 	// Entrypoint names the template (below) execution starts from -- always
-	// "main" for a compiled Topoloop Workflow, see compiler.go.
+	// "main" for a compiled Weaverloop Workflow, see compiler.go.
 	Entrypoint string `json:"entrypoint"`
 
 	// ServiceAccountName must be set to the Argo Helm chart's dedicated

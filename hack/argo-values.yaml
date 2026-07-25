@@ -10,12 +10,12 @@
 #    (Role + RoleBinding) has nothing to bind to, and workflow pods fall
 #    back to the namespace's bare `default` ServiceAccount, which can't
 #    patch pod status — workflows would hang instead of completing. Every
-#    Topoloop-submitted Workflow (see hack/workflows/ollama-smoke-test.yaml)
+#    Weaverloop-submitted Workflow (see hack/workflows/ollama-smoke-test.yaml)
 #    references this ServiceAccount explicitly by name (`argo-workflow`,
 #    the chart's own default) via `spec.serviceAccountName`.
 # 2. controller.workflowNamespaces: which namespace(s) the controller
 #    manages workflows in, and therefore where the ServiceAccount/RBAC
-#    above get created. Defaults to `[default]`; Topoloop installs and
+#    above get created. Defaults to `[default]`; Weaverloop installs and
 #    submits everything into `argo` (see hack/install-argo.sh's
 #    ARGO_NAMESPACE), so this has to match.
 #

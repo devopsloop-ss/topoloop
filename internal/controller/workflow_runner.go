@@ -19,7 +19,7 @@ package controller
 import (
 	"context"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // WorkflowRunner is the seam between RunReconciler's state machine
@@ -67,7 +67,7 @@ type WorkflowRunner interface {
 }
 
 // WorkflowReport summarizes one point-in-time read of a Workflow's status,
-// translated into Topoloop's own small vocabulary (topologyv1alpha1.RunPhase)
+// translated into Weaverloop's own small vocabulary (topologyv1alpha1.RunPhase)
 // so RunReconciler never has to know Argo's own phase strings
 // (Pending/Running/Succeeded/Failed/Error) -- see mapWorkflowPhase in
 // argo_workflow_runner.go for that translation.

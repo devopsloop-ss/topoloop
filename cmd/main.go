@@ -35,8 +35,8 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
-	"github.com/devopsloop-ss/topoloop/internal/controller"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
+	"github.com/devopsloop-ss/weaverloop/internal/controller"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -160,7 +160,7 @@ func main() {
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "4dede6ad.topoloop.dev",
+		LeaderElectionID:       "4dede6ad.weaverloop.dev",
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
@@ -190,9 +190,9 @@ func main() {
 		Scheme: mgr.GetScheme(),
 		// WorkflowRunner is ticket #4's seam onto Argo Workflows -- see its
 		// doc comment in internal/controller/workflow_runner.go.
-		// NewArgoWorkflowRunnerFromEnv reads TOPOLOOP_ARGO_NAMESPACE/
-		// TOPOLOOP_ARGO_SERVICE_ACCOUNT/TOPOLOOP_OLLAMA_HOST/
-		// TOPOLOOP_DEFAULT_MODEL, falling back to the same defaults the
+		// NewArgoWorkflowRunnerFromEnv reads WEAVERLOOP_ARGO_NAMESPACE/
+		// WEAVERLOOP_ARGO_SERVICE_ACCOUNT/WEAVERLOOP_OLLAMA_HOST/
+		// WEAVERLOOP_DEFAULT_MODEL, falling back to the same defaults the
 		// Phase 0/1 hack scripts and samples use if unset.
 		WorkflowRunner: controller.NewArgoWorkflowRunnerFromEnv(mgr.GetClient()),
 	}).SetupWithManager(mgr); err != nil {

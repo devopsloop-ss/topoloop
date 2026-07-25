@@ -1,7 +1,7 @@
 apiVersion: v2
-name: topoloop
+name: weaverloop
 description: >-
-  Topoloop CRDs (Topology, Run). Installs the Custom Resource Definitions
+  Weaverloop CRDs (Topology, Run). Installs the Custom Resource Definitions
   that make `Topology` and `Run` objects the Kubernetes API server knows
   about -- see CLAUDE.md ("Helm, not raw kubectl apply") for why this
   exists as a chart at all instead of `make install`/`kubectl apply -k`.
@@ -18,6 +18,6 @@ description: >-
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-home: https://github.com/devopsloop-ss/topoloop
+home: https://github.com/devopsloop-ss/weaverloop
 sources:
-  - https://github.com/devopsloop-ss/topoloop
+  - https://github.com/devopsloop-ss/weaverloop

@@ -24,7 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // ErrUnsupportedShape is returned (wrapped, via fmt.Errorf's %w) by
@@ -90,7 +90,7 @@ const (
 	// all.
 	defaultServiceAccountName = "argo-workflow"
 
-	// defaultArgoNamespace is where every Topoloop-submitted Workflow has
+	// defaultArgoNamespace is where every Weaverloop-submitted Workflow has
 	// to live: hack/argo-values.yaml scopes the Argo controller's RBAC to
 	// exactly this namespace (controller.workflowNamespaces), regardless of
 	// which namespace the Run object that requested it lives in.
@@ -164,7 +164,7 @@ func (opts CompileOptions) withDefaults() CompileOptions {
 // urllib and json are both in Python's standard library, already present in
 // the python:3.12-alpine image.
 //
-// Why env vars (TOPOLOOP_MODEL/TOPOLOOP_INSTRUCTIONS/TOPOLOOP_CONTEXT), not
+// Why env vars (WEAVERLOOP_MODEL/WEAVERLOOP_INSTRUCTIONS/WEAVERLOOP_CONTEXT), not
 // Argo `{{inputs.parameters.*}}` placeholders written directly into this
 // script's text: Argo's templating does a single textual substitution pass
 // over every string field in a template -- including a script's Source --
@@ -185,10 +185,10 @@ import sys
 import urllib.error
 import urllib.request
 
-model = os.environ["TOPOLOOP_MODEL"]
-instructions = os.environ.get("TOPOLOOP_INSTRUCTIONS", "")
-context = os.environ.get("TOPOLOOP_CONTEXT", "")
-ollama_host = os.environ["TOPOLOOP_OLLAMA_HOST"]
+model = os.environ["WEAVERLOOP_MODEL"]
+instructions = os.environ.get("WEAVERLOOP_INSTRUCTIONS", "")
+context = os.environ.get("WEAVERLOOP_CONTEXT", "")
+ollama_host = os.environ["WEAVERLOOP_OLLAMA_HOST"]
 
 # For the first step in a Sequential topology, context is Run.spec.input;
 # for every later step, it's the previous step's own printed output (see
@@ -362,10 +362,10 @@ func compileWorkflow(run *topologyv1alpha1.Run, topology *topologyv1alpha1.Topol
 				Command: []string{"python3"},
 				Source:  ollamaStepScript,
 				Env: []argoEnvVar{
-					{Name: "TOPOLOOP_MODEL", Value: "{{inputs.parameters.model}}"},
-					{Name: "TOPOLOOP_INSTRUCTIONS", Value: "{{inputs.parameters.instructions}}"},
-					{Name: "TOPOLOOP_CONTEXT", Value: "{{inputs.parameters.context}}"},
-					{Name: "TOPOLOOP_OLLAMA_HOST", Value: opts.OllamaHost},
+					{Name: "WEAVERLOOP_MODEL", Value: "{{inputs.parameters.model}}"},
+					{Name: "WEAVERLOOP_INSTRUCTIONS", Value: "{{inputs.parameters.instructions}}"},
+					{Name: "WEAVERLOOP_CONTEXT", Value: "{{inputs.parameters.context}}"},
+					{Name: "WEAVERLOOP_OLLAMA_HOST", Value: opts.OllamaHost},
 				},
 			},
 		})
@@ -434,8 +434,8 @@ func compileWorkflow(run *topologyv1alpha1.Run, topology *topologyv1alpha1.Topol
 				// Kubernetes owner references only work within a single
 				// namespace (or from a namespaced object up to a
 				// cluster-scoped one) -- see run_controller.go.
-				"topoloop.dev/run":           run.Name,
-				"topoloop.dev/run-namespace": run.Namespace,
+				"weaverloop.dev/run":           run.Name,
+				"weaverloop.dev/run-namespace": run.Namespace,
 			},
 		},
 		Spec: argoWorkflowSpec{

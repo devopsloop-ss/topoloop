@@ -1,7 +1,7 @@
-# This rule is not used by the project topoloop itself.
+# This rule is not used by the project weaverloop itself.
 # It is provided to allow the cluster admin to help manage permissions for users.
 #
-# Grants full permissions ('*') over topology.topoloop.dev.
+# Grants full permissions ('*') over topology.weaverloop.dev.
 # This role is intended for users authorized to modify roles and bindings within the cluster,
 # enabling them to delegate specific permissions to other users or groups as needed.
 
@@ -9,18 +9,18 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   labels:
-    app.kubernetes.io/name: topoloop
+    app.kubernetes.io/name: weaverloop
     app.kubernetes.io/managed-by: kustomize
   name: topology-admin-role
 rules:
 - apiGroups:
-  - topology.topoloop.dev
+  - topology.weaverloop.dev
   resources:
   - topologies
   verbs:
   - '*'
 - apiGroups:
-  - topology.topoloop.dev
+  - topology.weaverloop.dev
   resources:
   - topologies/status
   verbs:

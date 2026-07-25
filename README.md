@@ -1,17 +1,19 @@
-# Topoloop
+# Weaverloop
 
-A Kubernetes-native, topology-first platform for building and running agentic workflows. Design agent topologies — sequential, hierarchical, hub-and-spoke, hybrid — as first-class objects, run them on your own cluster against local or remote models, and route cheap/local models first to cut paid API token spend.
+A Kubernetes-native, topology-first platform for building and running agentic workflows. Design agent topologies — sequential, hierarchical, hub-and-spoke, hybrid — as first-class objects, run them on your own cluster against local or remote models, and route cheap/local models first to cut paid API token spend. The name follows the [Animal]Loop convention: weaver birds build intricate interwoven nests, which is exactly what a topology-first workflow platform does with agents.
+
+Formerly Topoloop; renamed 2026-07-25 per the [Animal]Loop naming convention.
 
 Status: **pre-MVP.** See [ROADMAP.md](ROADMAP.md) for the phased plan and current MVP scope.
 
 ## Why
 
-Most agent frameworks (CrewAI, LangGraph) are code-first Python libraries with no deployment story of their own. Most workflow platforms (Kestra, Windmill, n8n-likes) treat AI as a bolt-on node type, not a first-class topology. Topoloop treats the *shape* of how agents talk to each other — hierarchical, sequential, hub-and-spoke, hybrid — as the core abstraction, compiled down to [Argo Workflows](https://argoproj.github.io/workflows/) running natively on Kubernetes.
+Most agent frameworks (CrewAI, LangGraph) are code-first Python libraries with no deployment story of their own. Most workflow platforms (Kestra, Windmill, n8n-likes) treat AI as a bolt-on node type, not a first-class topology. Weaverloop treats the *shape* of how agents talk to each other — hierarchical, sequential, hub-and-spoke, hybrid — as the core abstraction, compiled down to [Argo Workflows](https://argoproj.github.io/workflows/) running natively on Kubernetes.
 
 ## Design principles
 
 - **Kubernetes-native, not Kubernetes-optional.** Topologies are Custom Resources; execution is real pods on a real (if local) cluster — see [../plan](../../plan) for the reasoning.
-- **Don't reinvent solved infrastructure.** Argo Workflows handles pod scheduling, retries, and durable execution. Topoloop's job is the topology-to-workflow compiler, the UI, and the model-cost router — not another DAG engine.
+- **Don't reinvent solved infrastructure.** Argo Workflows handles pod scheduling, retries, and durable execution. Weaverloop's job is the topology-to-workflow compiler, the UI, and the model-cost router — not another DAG engine.
 - **Local-first.** Designed to run comfortably on a single developer machine via [minikube](https://minikube.sigs.k8s.io/), not just in a cloud cluster.
 - **Open source, Apache 2.0.** See [LICENSE](LICENSE).
 
@@ -47,11 +49,11 @@ Run the pieces individually if you want more control:
 
 ### Phase 1: Topology/Run CRDs
 
-The `Topology` and `Run` Custom Resource Definitions (see ROADMAP.md Phase 1) install via their own Helm chart, `charts/topoloop/` — same "Helm, not raw `kubectl apply`" rule as Argo above (see CLAUDE.md):
+The `Topology` and `Run` Custom Resource Definitions (see ROADMAP.md Phase 1) install via their own Helm chart, `charts/weaverloop/` — same "Helm, not raw `kubectl apply`" rule as Argo above (see CLAUDE.md):
 
 ```sh
-helm install topoloop charts/topoloop
-kubectl get crds | grep topoloop.dev
+helm install weaverloop charts/weaverloop
+kubectl get crds | grep weaverloop.dev
 kubectl explain topology
 kubectl explain run
 ```
@@ -85,7 +87,7 @@ hack/sync-crds-to-chart.sh
 - **Every `minikube` command failing with a Hyper-V `Get-VM ... you do not have the required permission` error:** your user isn't (effectively) in the **Hyper-V Administrators** group. Note the "effectively": membership added while you're logged in does nothing until you log out and back in, which is easy to burn time on — the error persists, the VM is actually fine, and `kubectl`/`helm` (which only speak TCP to the API server, no VM management involved) keep working the whole time. Add yourself (elevated PowerShell: `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME`), then re-logon.
 - **Reaching Ollama (running on the Windows host, not in the cluster) from inside an Argo Workflow pod:** use `host.minikube.internal` — `minikube start` writes this alias into the cluster's CoreDNS ConfigMap (a `hosts { <host-ip> host.minikube.internal }` block pointing at the host's IP on the Hyper-V virtual switch), so it resolves from inside pods — verified, not just from the minikube VM itself. Traffic from a pod arrives on the host's virtual-switch interface, *not* loopback, so two host-side things have to be true: Ollama must be listening on more than `127.0.0.1` (the current Ollama Windows app listens on all interfaces — check with `Get-NetTCPConnection -LocalPort 11434 -State Listen`, and set `OLLAMA_HOST=0.0.0.0` for the service if yours shows only loopback), and Windows Defender Firewall must allow inbound 11434 (the standard "allow access" prompt on Ollama's first run creates an `ollama.exe` allow rule that covers this). If `curl http://host.minikube.internal:11434/api/version` from a throwaway pod times out, those two are the places to look.
 - **The Helm chart's default RBAC doesn't let workflow pods run:** unlike the upstream `quick-start-minimal` manifest (which grants the namespace's `default` ServiceAccount permission to run workflows), the `argo-workflows` Helm chart creates a dedicated `argo-workflow` ServiceAccount that's off by default (`workflow.serviceAccount.create: false`) and only wires up RBAC for the namespace(s) listed in `controller.workflowNamespaces` (default: `[default]`, not `argo`). `hack/argo-values.yaml` turns the ServiceAccount on and points `workflowNamespaces` at `argo`; every submitted Workflow (see `hack/workflows/ollama-smoke-test.yaml`) sets `spec.serviceAccountName: argo-workflow` to use it. Without both halves of this, workflow pods hang instead of completing — the emissary executor's `wait` container can't patch pod status without API access.
-- **A model silently pulled/verified being the wrong one:** if your shell already has `OLLAMA_MODEL`/`OLLAMA_HOST` exported for unrelated reasons (e.g. another project's tooling), a naive `${OLLAMA_MODEL:-llama3.2:3b}` default silently defers to that ambient value instead. `hack/pull-ollama-model.sh` uses `TOPOLOOP_OLLAMA_MODEL`/`TOPOLOOP_OLLAMA_HOST` instead, specifically to avoid colliding with whatever else might already be set in your environment.
+- **A model silently pulled/verified being the wrong one:** if your shell already has `OLLAMA_MODEL`/`OLLAMA_HOST` exported for unrelated reasons (e.g. another project's tooling), a naive `${OLLAMA_MODEL:-llama3.2:3b}` default silently defers to that ambient value instead. `hack/pull-ollama-model.sh` uses `WEAVERLOOP_OLLAMA_MODEL`/`WEAVERLOOP_OLLAMA_HOST` instead, specifically to avoid colliding with whatever else might already be set in your environment.
 - **No `make` on a stock Windows/Git Bash setup:** the kubebuilder-scaffolded `Makefile` assumes `make` is on PATH, which it usually isn't on Windows (and installing it via `choco install make` needs admin rights this repo doesn't assume you have). Every `make <target>` this README/CLAUDE.md mentions has a manual equivalent — e.g. `make manifests` is `./bin/controller-gen rbac:roleName=manager-role crd webhook paths="./api/v1alpha1/..." paths="./internal/controller/..." paths="./cmd/..." output:crd:artifacts:config=config/crd/bases` (see the `MANIFEST_PATHS` comment in the Makefile) — but if you do have `make` (e.g. via WSL, or it's already on PATH), the Makefile targets work as-is.
 - **`controller-gen paths="./..."` failing on Windows with `no Go files in <dir>`:** this kubebuilder layout deliberately keeps no `.go` files at the module root or directly in `api/`/`internal/` (only in their leaf subdirectories, e.g. `api/v1alpha1/`). controller-gen's package loader hard-errors on that on Windows instead of just skipping the directory like it does on Linux/Mac. The Makefile's `MANIFEST_PATHS` variable lists each leaf package directory explicitly instead of relying on a single glob, which works on every OS.
 - **`go test ./internal/...` (envtest) always fails in `[AfterSuite]` with `not supported by windows`:** envtest shuts down the `etcd`/`kube-apiserver` test binaries by sending them a process signal, which Go's `os.Process.Signal` doesn't support on Windows at all (not an envtest-specific bug). The tests themselves still run and their pass/fail is meaningful — only the teardown step fails, and it can leave `etcd.exe`/`kube-apiserver.exe` processes running in Task Manager for you to end manually. This is an upstream controller-runtime/Windows limitation, not something this repo works around.

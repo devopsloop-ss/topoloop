@@ -1,4 +1,4 @@
-# topoloop - AI Agent Guide
+# weaverloop - AI Agent Guide
 
 ## Project Structure
 

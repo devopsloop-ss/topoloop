@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ensures a local Ollama server is running and has the model Topoloop's
+# Ensures a local Ollama server is running and has the model Weaverloop's
 # example topologies call pulled down.
 #
 # Ollama itself is *not* installed by this script — install it from
@@ -17,22 +17,22 @@
 # Usage:
 #   hack/pull-ollama-model.sh
 #
-# Env overrides (deliberately namespaced TOPOLOOP_*, not the bare
+# Env overrides (deliberately namespaced WEAVERLOOP_*, not the bare
 # OLLAMA_MODEL/OLLAMA_HOST that other local Ollama tooling conventionally
 # uses — a dev machine that already has Ollama set up for something else
 # may well have OLLAMA_MODEL exported globally in the shell profile
 # pointing at a *different* model. `${OLLAMA_MODEL:-llama3.2:3b}` would
-# silently defer to that ambient value instead of Topoloop's default,
+# silently defer to that ambient value instead of Weaverloop's default,
 # which is exactly what happened during development of this script: it
 # silently pulled/re-verified a pre-existing, unrelated model instead of
 # llama3.2:3b because OLLAMA_MODEL was already set in the dev shell. The
-# TOPOLOOP_ prefix sidesteps that collision entirely.):
-#   TOPOLOOP_OLLAMA_MODEL   (default: llama3.2:3b)
-#   TOPOLOOP_OLLAMA_HOST    (default: http://localhost:11434)
+# WEAVERLOOP_ prefix sidesteps that collision entirely.):
+#   WEAVERLOOP_OLLAMA_MODEL   (default: llama3.2:3b)
+#   WEAVERLOOP_OLLAMA_HOST    (default: http://localhost:11434)
 set -euo pipefail
 
-OLLAMA_MODEL="${TOPOLOOP_OLLAMA_MODEL:-llama3.2:3b}"
-OLLAMA_HOST="${TOPOLOOP_OLLAMA_HOST:-http://localhost:11434}"
+OLLAMA_MODEL="${WEAVERLOOP_OLLAMA_MODEL:-llama3.2:3b}"
+OLLAMA_HOST="${WEAVERLOOP_OLLAMA_HOST:-http://localhost:11434}"
 
 log() { echo "[pull-ollama-model] $*"; }
 
