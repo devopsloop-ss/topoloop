@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: topologies.topology.topoloop.dev
+  name: topologies.topology.weaverloop.dev
 spec:
-  group: topology.topoloop.dev
+  group: topology.weaverloop.dev
   names:
     kind: Topology
     listKind: TopologyList
@@ -206,7 +206,7 @@ spec:
                   finished reconciling. Comparing it to the live .metadata.generation
                   lets a client tell whether status reflects the most recent spec edit
                   or is still stale from before it. This is a standard Kubernetes API
-                  convention, not Topoloop-specific.
+                  convention, not Weaverloop-specific.
                 format: int64
                 type: integer
             type: object

@@ -34,7 +34,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // RunReconciler reconciles a Run object
@@ -111,10 +111,10 @@ const (
 // https://book.kubebuilder.io/reference/watching-resources/externally-managed.html
 const runTopologyRefIndexKey = ".spec.topologyRef.name"
 
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=runs,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=runs/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=runs/finalizers,verbs=update
-// +kubebuilder:rbac:groups=topology.topoloop.dev,resources=topologies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=runs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=runs/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=runs/finalizers,verbs=update
+// +kubebuilder:rbac:groups=topology.weaverloop.dev,resources=topologies,verbs=get;list;watch
 // This ticket (#4) is what actually needs to create/read/watch Argo
 // Workflow objects -- see WorkflowRunner/ArgoWorkflowRunner. The verbs
 // deliberately exclude "delete": this controller never deletes a Workflow
@@ -643,8 +643,8 @@ func (r *RunReconciler) syncWorkflow(ctx context.Context, run *topologyv1alpha1.
 // lives in a different namespace (the fixed Argo namespace, see
 // CompileOptions.Namespace) than the Run itself can.
 const (
-	workflowRunLabel          = "topoloop.dev/run"
-	workflowRunNamespaceLabel = "topoloop.dev/run-namespace"
+	workflowRunLabel          = "weaverloop.dev/run"
+	workflowRunNamespaceLabel = "weaverloop.dev/run-namespace"
 )
 
 // workflowToRunRequests maps a single Workflow watch event (add/update/

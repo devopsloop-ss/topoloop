@@ -149,7 +149,7 @@ type TopologyStatus struct {
 	// finished reconciling. Comparing it to the live .metadata.generation
 	// lets a client tell whether status reflects the most recent spec edit
 	// or is still stale from before it. This is a standard Kubernetes API
-	// convention, not Topoloop-specific.
+	// convention, not Weaverloop-specific.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 

@@ -14,7 +14,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - topology.topoloop.dev
+  - topology.weaverloop.dev
   resources:
   - runs
   - topologies
@@ -27,14 +27,14 @@ rules:
   - update
   - watch
 - apiGroups:
-  - topology.topoloop.dev
+  - topology.weaverloop.dev
   resources:
   - runs/finalizers
   - topologies/finalizers
   verbs:
   - update
 - apiGroups:
-  - topology.topoloop.dev
+  - topology.weaverloop.dev
   resources:
   - runs/status
   - topologies/status

@@ -1,10 +1,10 @@
-# Topoloop Roadmap
+# Weaverloop Roadmap
 
 ## Architecture (settled)
 
 - **Execution:** [Argo Workflows](https://argoproj.github.io/workflows/) on Kubernetes. Adopted, not built — pod scheduling, retries, and durable state are a solved problem; reinventing them would burn months before any agent logic exists.
 - **Topology layer:** custom CRDs (`Topology`, `Run`) reconciled by a Go operator that compiles a topology definition into an Argo `Workflow` spec. This is the actual novel/differentiated part of the project.
-- **Local cluster:** [minikube](https://minikube.sigs.k8s.io/) with the Hyper-V driver (originally k3d on Docker Desktop; migrated 2026-07-22 after repeated Docker Desktop engine failures — see CLAUDE.md). One shared VM (6GB/4CPU) for both Topoloop and TrustLoop, namespace-separated — doesn't compete with GPU-bound model inference. `minikube stop/start` on demand rather than running 24/7.
+- **Local cluster:** [minikube](https://minikube.sigs.k8s.io/) with the Hyper-V driver (originally k3d on Docker Desktop; migrated 2026-07-22 after repeated Docker Desktop engine failures — see CLAUDE.md). One shared VM (6GB/4CPU) for both Weaverloop and TrustLoop, namespace-separated — doesn't compete with GPU-bound model inference. `minikube stop/start` on demand rather than running 24/7.
 - **Models:** local Ollama to start (simplest path to a running small model on a single GPU), abstracted behind an interface so remote/paid models can be swapped in later for the cost-router phase.
 - **Auth:** none in the MVP. [TrustLoop](https://github.com/devopsloop-ss/trustloop) (identity/delegation substrate, separate repo) gets wired in at Phase 3 — deliberately deferred so the execution loop can be proven independently first.
 

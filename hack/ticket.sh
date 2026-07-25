@@ -7,7 +7,7 @@
 #   hack/ticket.sh board                   text summary of the shared project board
 set -euo pipefail
 
-# Shared project board (same board across topoloop and trustloop).
+# Shared project board (same board across weaverloop and trustloop).
 PROJECT_OWNER="devopsloop-ss"
 PROJECT_NUMBER="1"
 STATUS_FIELD_ID="PVTSSF_lAHOATkIV84BeHEZzhYjtJQ"

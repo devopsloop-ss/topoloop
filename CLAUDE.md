@@ -1,4 +1,4 @@
-# Topoloop — Repo Rules
+# Weaverloop — Repo Rules
 
 Supplements the workspace-root `CLAUDE.md` (loaded automatically as ancestor context — open-source-only, resourcing, journaling policy all apply here too). This file only holds what's specific to *this* repo.
 

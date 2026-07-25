@@ -1,8 +1,8 @@
-apiVersion: topology.topoloop.dev/v1alpha1
+apiVersion: topology.weaverloop.dev/v1alpha1
 kind: Topology
 metadata:
   labels:
-    app.kubernetes.io/name: topoloop
+    app.kubernetes.io/name: weaverloop
     app.kubernetes.io/managed-by: kustomize
   name: topology-sample
 spec:

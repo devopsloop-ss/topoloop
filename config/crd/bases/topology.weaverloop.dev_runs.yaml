@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: runs.topology.topoloop.dev
+  name: runs.topology.weaverloop.dev
 spec:
-  group: topology.topoloop.dev
+  group: topology.weaverloop.dev
   names:
     kind: Run
     listKind: RunList

@@ -1,4 +1,4 @@
-# Phase 0 verification workflow — not a Topoloop example topology (those
+# Phase 0 verification workflow — not a Weaverloop example topology (those
 # start in Phase 1, see ROADMAP.md and examples/), just a minimal Argo
 # Workflow used by hack/verify.sh to prove the full path actually works:
 # Argo Workflow submitted -> controller schedules a pod -> pod reaches the

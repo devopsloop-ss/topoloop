@@ -20,7 +20,7 @@ import (
 	"context"
 	"fmt"
 
-	topologyv1alpha1 "github.com/devopsloop-ss/topoloop/api/v1alpha1"
+	topologyv1alpha1 "github.com/devopsloop-ss/weaverloop/api/v1alpha1"
 )
 
 // fakeWorkflowRunner is the WorkflowRunner (see workflow_runner.go)

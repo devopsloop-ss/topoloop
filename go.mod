@@ -1,4 +1,4 @@
-module github.com/devopsloop-ss/topoloop
+module github.com/devopsloop-ss/weaverloop
 
 go 1.26.0
 

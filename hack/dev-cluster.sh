@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ensures the local minikube cluster Topoloop develops against is up.
+# Ensures the local minikube cluster Weaverloop develops against is up.
 #
 # Why minikube (Hyper-V driver) and not k3d/kind-on-Docker-Desktop: the
 # original Phase 0 setup ran k3d on Docker Desktop, but Docker Desktop's
@@ -11,7 +11,7 @@
 # to carry obsolete — the minikube VM image controls its own cgroup setup).
 #
 # IMPORTANT: this is the *default* minikube profile ("minikube"), shared
-# between topoloop and trustloop (separated by namespace inside the
+# between weaverloop and trustloop (separated by namespace inside the
 # cluster), not a per-repo cluster like the old `topoloop-dev` k3d one.
 # That's why there is no `delete` subcommand any more — tearing the
 # cluster down would take the other project's environment with it.
@@ -65,7 +65,7 @@ if [ "${1:-}" = "delete" ]; then
   # cluster is shared with trustloop, so this script deliberately refuses
   # to tear it down — if you *really* mean it (e.g. the VM is corrupt and
   # both projects need a fresh start), run `minikube delete` yourself.
-  echo "[dev-cluster] refusing: the default minikube profile is SHARED between topoloop and trustloop (see CLAUDE.md)." >&2
+  echo "[dev-cluster] refusing: the default minikube profile is SHARED between weaverloop and trustloop (see CLAUDE.md)." >&2
   echo "[dev-cluster] If you really need to destroy it for both projects, run 'minikube delete' manually." >&2
   exit 1
 fi
