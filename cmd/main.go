@@ -188,6 +188,13 @@ func main() {
 	if err := (&controller.RunReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
+		// WorkflowRunner is ticket #4's seam onto Argo Workflows -- see its
+		// doc comment in internal/controller/workflow_runner.go.
+		// NewArgoWorkflowRunnerFromEnv reads TOPOLOOP_ARGO_NAMESPACE/
+		// TOPOLOOP_ARGO_SERVICE_ACCOUNT/TOPOLOOP_OLLAMA_HOST/
+		// TOPOLOOP_DEFAULT_MODEL, falling back to the same defaults the
+		// Phase 0/1 hack scripts and samples use if unset.
+		WorkflowRunner: controller.NewArgoWorkflowRunnerFromEnv(mgr.GetClient()),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "run")
 		os.Exit(1)

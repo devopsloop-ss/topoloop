@@ -61,10 +61,19 @@ func reconcileUntilPhase(ctx context.Context, r *RunReconciler, key types.Namesp
 var _ = Describe("Run Controller", func() {
 	ctx := context.Background()
 	reconciler := &RunReconciler{}
+	var fakeRunner *fakeWorkflowRunner
 
 	BeforeEach(func() {
 		reconciler.Client = k8sClient
 		reconciler.Scheme = k8sClient.Scheme()
+		// A fresh fakeWorkflowRunner (see fake_workflow_runner_test.go) per
+		// test -- this ticket's (#4) seam onto Argo, standing in for
+		// ArgoWorkflowRunner so these tests don't need a real Argo Workflow
+		// CRD in envtest. Contexts below that never make it past Failed
+		// pre-submission (topology-not-found, duplicate-step-names) never
+		// actually call it, but it's cheap enough to always provide.
+		fakeRunner = newFakeWorkflowRunner()
+		reconciler.WorkflowRunner = fakeRunner
 	})
 
 	Context("When the referenced Topology exists and is valid", func() {
@@ -126,22 +135,238 @@ var _ = Describe("Run Controller", func() {
 			Expect(run.Status.ObservedGeneration).To(Equal(run.Generation))
 		})
 
-		It("is idempotent once Ready: re-reconciling makes no further writes", func() {
+		It("proceeds past Ready on the next reconcile: submits a Workflow and moves to Running", func() {
+			// This is ticket #4's change to ticket #3's original behavior:
+			// Ready is no longer where the state machine stops (see the
+			// Reconcile doc comment in run_controller.go) -- reaching it
+			// now means "validated; about to submit" rather than "done".
 			reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseReady)
+
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+
+			Expect(run.Status.WorkflowName).NotTo(BeEmpty())
+			Expect(run.Status.StartTime).NotTo(BeNil())
+			// One StepResult per TopologyStep, in topology order, all
+			// starting Pending -- see submitWorkflow's doc comment for why
+			// this has to happen at submission time rather than being
+			// derived later from Argo's own node names.
+			Expect(run.Status.Steps).To(HaveLen(2))
+			Expect(run.Status.Steps[0].Name).To(Equal("summarize"))
+			Expect(run.Status.Steps[0].Phase).To(Equal(topologyv1alpha1.RunPhasePending))
+			Expect(run.Status.Steps[1].Name).To(Equal("critique"))
+
+			submittedCond := meta.FindStatusCondition(run.Status.Conditions, conditionTypeWorkflowSubmitted)
+			Expect(submittedCond).NotTo(BeNil())
+			Expect(submittedCond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(submittedCond.Reason).To(Equal(reasonWorkflowSubmitted))
+		})
+
+		It("is idempotent once Succeeded: re-reconciling makes no further writes", func() {
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+
+			// Simulate Argo reporting both steps finished -- see
+			// fakeWorkflowRunner's doc comment for why mutating .reports
+			// between Reconcile calls is how these tests stand in for
+			// watch-driven Workflow status changes.
+			fakeRunner.reports[run.Status.WorkflowName] = WorkflowReport{
+				Phase: topologyv1alpha1.RunPhaseSucceeded,
+				Steps: []WorkflowStepUpdate{
+					{Index: 0, Phase: topologyv1alpha1.RunPhaseSucceeded, Output: "a summary"},
+					{Index: 1, Phase: topologyv1alpha1.RunPhaseSucceeded, Output: "a critique"},
+				},
+			}
+
+			run = reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseSucceeded)
+			Expect(run.Status.CompletionTime).NotTo(BeNil())
 
 			before := &topologyv1alpha1.Run{}
 			Expect(k8sClient.Get(ctx, runKey, before)).To(Succeed())
 
-			// A stable Run's status shouldn't change resourceVersion on a
-			// further reconcile -- see the DeepEqual/no-write short-circuit
-			// in Reconcile. This is what proves the controller doesn't spin
-			// forever rewriting identical status once nothing is left to do.
+			// A stable, terminal Run's status shouldn't change
+			// resourceVersion on a further reconcile -- see the
+			// DeepEqual/no-write short-circuit in Reconcile. This is what
+			// proves the controller doesn't spin forever rewriting
+			// identical status once a Run has actually finished -- the same
+			// guarantee ticket #3 proved at Ready, now proved at the phase
+			// that's actually terminal once ticket #4's logic is in play.
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: runKey})
 			Expect(err).NotTo(HaveOccurred())
 
 			after := &topologyv1alpha1.Run{}
 			Expect(k8sClient.Get(ctx, runKey, after)).To(Succeed())
 			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
+		})
+
+		It("threads each step's Argo-reported output into the matching Run.status.steps entry", func() {
+			// A unit-level proof that the reconciler's wiring correctly
+			// copies WorkflowReport.Steps onto Run.status.steps by index --
+			// i.e. that data flowing out of Argo genuinely lands on the
+			// right step, not just that some Succeeded phase gets set. The
+			// deeper claim -- that step two's *input* genuinely came from
+			// step one's *output* inside the real compiled Workflow -- is
+			// what compiler_test.go's context-argument assertions cover on
+			// the compile side, and what live verification against the
+			// minikube cluster proves end-to-end (see the PR description).
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+
+			fakeRunner.reports[run.Status.WorkflowName] = WorkflowReport{
+				Phase: topologyv1alpha1.RunPhaseRunning,
+				Steps: []WorkflowStepUpdate{
+					{Index: 0, Phase: topologyv1alpha1.RunPhaseSucceeded, Output: "step zero output"},
+				},
+			}
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: runKey})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Get(ctx, runKey, run)).To(Succeed())
+			Expect(run.Status.Phase).To(Equal(topologyv1alpha1.RunPhaseRunning), "workflow-level phase should stay Running while only step 0 has finished")
+			Expect(run.Status.Steps[0].Phase).To(Equal(topologyv1alpha1.RunPhaseSucceeded))
+			Expect(run.Status.Steps[0].Output).To(Equal("step zero output"))
+			Expect(run.Status.Steps[1].Phase).To(Equal(topologyv1alpha1.RunPhasePending), "step 1 hasn't been reported on yet")
+		})
+
+		It("reaches Failed, not a hang or a crash, when the submitted Workflow fails at runtime", func() {
+			// Simulates the "bad model name" failure path the ticket's done
+			// criteria call out explicitly -- see argo_workflow_runner.go's
+			// mapWorkflowPhase/extractStepUpdates for how a real Argo
+			// Workflow's Failed phase and per-node failure message get
+			// translated into exactly this WorkflowReport shape.
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+
+			fakeRunner.reports[run.Status.WorkflowName] = WorkflowReport{
+				Phase:   topologyv1alpha1.RunPhaseFailed,
+				Message: `step-0: ollama request failed: HTTP 404: model "does-not-exist" not found`,
+				Steps: []WorkflowStepUpdate{
+					{Index: 0, Phase: topologyv1alpha1.RunPhaseFailed},
+				},
+			}
+
+			run = reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseFailed)
+			Expect(run.Status.CompletionTime).NotTo(BeNil())
+			Expect(run.Status.Steps[0].Phase).To(Equal(topologyv1alpha1.RunPhaseFailed))
+
+			readyCond := meta.FindStatusCondition(run.Status.Conditions, conditionTypeReady)
+			Expect(readyCond).NotTo(BeNil())
+			Expect(readyCond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(readyCond.Reason).To(Equal(reasonWorkflowFailed))
+			Expect(readyCond.Message).To(ContainSubstring("does-not-exist"))
+
+			By("confirming this Failed Run does not self-heal or keep churning")
+			before := &topologyv1alpha1.Run{}
+			Expect(k8sClient.Get(ctx, runKey, before)).To(Succeed())
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: runKey})
+			Expect(err).NotTo(HaveOccurred())
+			after := &topologyv1alpha1.Run{}
+			Expect(k8sClient.Get(ctx, runKey, after)).To(Succeed())
+			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "a Failed Run whose Workflow already ran shouldn't keep rewriting its own status")
+		})
+
+		It("reaches Failed when the submitted Workflow disappears out-of-band", func() {
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+			delete(fakeRunner.reports, run.Status.WorkflowName)
+
+			run = reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseFailed)
+			submittedCond := meta.FindStatusCondition(run.Status.Conditions, conditionTypeWorkflowSubmitted)
+			Expect(submittedCond).NotTo(BeNil())
+			Expect(submittedCond.Reason).To(Equal(reasonWorkflowMissing))
+		})
+	})
+
+	Context("When the referenced Topology's shape is not Sequential", func() {
+		const (
+			topologyName = "run-ctrl-unsupported-shape-topology"
+			runName      = "run-ctrl-unsupported-shape-run"
+			namespace    = "default"
+		)
+		runKey := types.NamespacedName{Name: runName, Namespace: namespace}
+
+		BeforeEach(func() {
+			// Hierarchical/HubAndSpoke/Hybrid are all legal per the CRD
+			// schema's Enum (topology_types.go) -- this ticket's compiler
+			// only has to reject them cleanly, not implement them (see
+			// ROADMAP.md Phase 2 and this ticket's scope boundary).
+			topology := &topologyv1alpha1.Topology{
+				ObjectMeta: metav1.ObjectMeta{Name: topologyName, Namespace: namespace},
+				Spec: topologyv1alpha1.TopologySpec{
+					Shape: topologyv1alpha1.TopologyShapeHierarchical,
+					Steps: []topologyv1alpha1.TopologyStep{
+						{Name: "only-step", Agent: topologyv1alpha1.AgentSpec{Instructions: "do the thing"}},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, topology)).To(Succeed())
+
+			run := &topologyv1alpha1.Run{
+				ObjectMeta: metav1.ObjectMeta{Name: runName, Namespace: namespace},
+				Spec: topologyv1alpha1.RunSpec{
+					TopologyRef: topologyv1alpha1.TopologyReference{Name: topologyName},
+				},
+			}
+			Expect(k8sClient.Create(ctx, run)).To(Succeed())
+		})
+
+		AfterEach(func() {
+			Expect(k8sClient.Delete(ctx, &topologyv1alpha1.Run{ObjectMeta: metav1.ObjectMeta{Name: runName, Namespace: namespace}})).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &topologyv1alpha1.Topology{ObjectMeta: metav1.ObjectMeta{Name: topologyName, Namespace: namespace}})).To(Succeed())
+		})
+
+		It("reaches Failed with a ShapeUnsupported condition instead of panicking or submitting anything", func() {
+			// TopologyRef itself resolves fine (Hierarchical is a
+			// schema-valid shape) -- validation passes, the Run reaches
+			// Ready, and only submitWorkflow's call into
+			// r.WorkflowRunner.Submit (which, via fakeWorkflowRunner, calls
+			// the real compileWorkflow) discovers the shape is unsupported.
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseFailed)
+			Expect(run.Status.WorkflowName).To(BeEmpty(), "nothing should have been submitted")
+
+			submittedCond := meta.FindStatusCondition(run.Status.Conditions, conditionTypeWorkflowSubmitted)
+			Expect(submittedCond).NotTo(BeNil())
+			Expect(submittedCond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(submittedCond.Reason).To(Equal(reasonShapeUnsupported))
+		})
+
+		It("settles at Failed rather than churning Failed->Ready->Failed forever", func() {
+			// The regression this guards against was observed live on the
+			// minikube cluster: the Failed-before-submission self-heal
+			// re-validates the Topology, which *resolves and is
+			// well-formed* (Hierarchical is schema-valid), so the Run
+			// flipped back to Ready -- only for the next submission attempt
+			// to hit ErrUnsupportedShape and fail it again, forever, with a
+			// status write on every hop. The fix (see the Failed case in
+			// run_controller.go's Reconcile) only lets the self-heal
+			// re-Ready a Run whose Topology's shape would actually compile.
+			reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseFailed)
+
+			before := &topologyv1alpha1.Run{}
+			Expect(k8sClient.Get(ctx, runKey, before)).To(Succeed())
+			// Several passes, not just one: the churn loop needed two
+			// reconciles per full lap (Failed->Ready, Ready->Failed), so a
+			// single quiet call wouldn't prove it's actually gone.
+			for i := 0; i < 4; i++ {
+				_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: runKey})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			after := &topologyv1alpha1.Run{}
+			Expect(k8sClient.Get(ctx, runKey, after)).To(Succeed())
+			Expect(after.Status.Phase).To(Equal(topologyv1alpha1.RunPhaseFailed))
+			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "a ShapeUnsupported Run should go quiet at Failed, not keep rewriting status")
+		})
+
+		It("self-heals to Running once the Topology's shape is changed to Sequential", func() {
+			// The flip side of the no-churn guarantee above: staying Failed
+			// must not mean staying Failed *forever* if the Topology is
+			// actually fixed -- the same watch-driven self-heal ticket #3
+			// established for a missing Topology applies to an unsupported
+			// shape too.
+			reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseFailed)
+
+			topology := &topologyv1alpha1.Topology{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: topologyName, Namespace: namespace}, topology)).To(Succeed())
+			topology.Spec.Shape = topologyv1alpha1.TopologyShapeSequential
+			Expect(k8sClient.Update(ctx, topology)).To(Succeed())
+
+			run := reconcileUntilPhase(ctx, reconciler, runKey, topologyv1alpha1.RunPhaseRunning)
+			Expect(run.Status.WorkflowName).NotTo(BeEmpty())
 		})
 	})
 

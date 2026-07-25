@@ -18,12 +18,14 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -39,6 +41,17 @@ import (
 type RunReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// WorkflowRunner is this ticket's (#4) seam onto Argo Workflows -- see
+	// its doc comment in workflow_runner.go for why it's an interface
+	// rather than RunReconciler talking to ArgoWorkflowRunner directly.
+	// cmd/main.go wires in the real ArgoWorkflowRunner; tests
+	// (run_controller_test.go) wire in a fake. Must be set before
+	// Reconcile is ever called on a Run that reaches RunPhaseReady -- a nil
+	// WorkflowRunner would panic there, which is intentional: it means
+	// something failed to wire the controller up correctly, not a
+	// condition worth handling gracefully at runtime.
+	WorkflowRunner WorkflowRunner
 }
 
 // Condition types set on Run.status.conditions.
@@ -46,14 +59,23 @@ type RunReconciler struct {
 // conditionTypeReady is a coarse, top-level summary a caller can poll
 // without knowing this controller's internals -- the informal Kubernetes
 // convention (similar to Pod's "Ready" condition). conditionTypeResolved is
-// the narrower, specific signal this ticket's boundary asks for: whether
-// spec.topologyRef resolves to a valid Topology. Splitting them means a
-// later controller (ticket #4, once it starts submitting Argo Workflows)
-// can add its own conditions -- e.g. "WorkflowSubmitted" -- without
-// overloading what "Ready" means here.
+// the narrower, specific signal ticket #3's boundary asked for: whether
+// spec.topologyRef resolves to a valid Topology. Splitting them left room
+// for this ticket (#4) to add its own, more specific condition --
+// conditionTypeWorkflowSubmitted, below -- without overloading what "Ready"
+// means.
 const (
 	conditionTypeReady            = "Ready"
 	conditionTypeTopologyResolved = "TopologyResolved"
+
+	// conditionTypeWorkflowSubmitted is this ticket's (#4) own condition
+	// type, split out from conditionTypeReady the same way
+	// conditionTypeTopologyResolved was split out from it originally
+	// (ticket #3): "did this Run's Topology resolve" and "did this Run's
+	// compiled Workflow get submitted/how is it doing" are separate
+	// questions, each worth polling independently of the coarse top-level
+	// Ready summary.
+	conditionTypeWorkflowSubmitted = "WorkflowSubmitted"
 )
 
 // Condition/log reasons. Kept as named constants -- rather than string
@@ -66,6 +88,15 @@ const (
 	reasonTopologyNotFound = "TopologyNotFound"
 	reasonTopologyInvalid  = "TopologyInvalid"
 	reasonReady            = "TopologyValidated"
+
+	// Reasons introduced by this ticket (#4) -- see submitWorkflow and
+	// syncWorkflow below for where each is actually set.
+	reasonShapeUnsupported  = "ShapeUnsupported"
+	reasonWorkflowSubmitted = "WorkflowSubmitted"
+	reasonWorkflowRunning   = "WorkflowRunning"
+	reasonWorkflowSucceeded = "WorkflowSucceeded"
+	reasonWorkflowFailed    = "WorkflowFailed"
+	reasonWorkflowMissing   = "WorkflowMissing"
 )
 
 // runTopologyRefIndexKey is the field-index key this controller registers
@@ -84,11 +115,22 @@ const runTopologyRefIndexKey = ".spec.topologyRef.name"
 // +kubebuilder:rbac:groups=topology.topoloop.dev,resources=runs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=topology.topoloop.dev,resources=runs/finalizers,verbs=update
 // +kubebuilder:rbac:groups=topology.topoloop.dev,resources=topologies,verbs=get;list;watch
+// This ticket (#4) is what actually needs to create/read/watch Argo
+// Workflow objects -- see WorkflowRunner/ArgoWorkflowRunner. The verbs
+// deliberately exclude "delete": this controller never deletes a Workflow
+// it submitted -- see argo_types.go's TTLStrategy field for how completed
+// Workflows get cleaned up instead (Argo's own garbage collection, not
+// this controller reaching back in).
+// +kubebuilder:rbac:groups=argoproj.io,resources=workflows,verbs=get;list;watch;create
 
 // Reconcile drives a Run through the state machine defined by the RunPhase
-// constants in api/v1alpha1/run_types.go:
+// constants in api/v1alpha1/run_types.go. Ticket #3 built the left half;
+// this ticket (#4) adds the right half:
 //
-//	"" (unset) --> Pending --> Validating --> Ready | Failed
+//	"" (unset) --> Pending --> Validating --> Ready --> Running --> Succeeded
+//	                                            |          |
+//	                                            v          v
+//	                                          Failed <-----+
 //
 // Each arrow above is its own Reconcile call: rather than computing the
 // final verdict in one pass and jumping straight to it, every transition is
@@ -99,18 +141,25 @@ const runTopologyRefIndexKey = ".spec.topologyRef.name"
 // a status change is itself an Update to the very object this controller
 // watches (see SetupWithManager's `For(&Run{})`), which generates a new
 // watch event that the manager's work queue picks straight back up as the
-// next Reconcile call. The only other trigger is the Topology watch, also
-// registered in SetupWithManager, for the self-healing case described below.
+// next Reconcile call. The other triggers are the Topology watch (for the
+// pre-submission self-healing case described below) and, new in this
+// ticket, a watch on the Argo Workflow this Run submits -- both registered
+// in SetupWithManager.
 //
-// Ready and Failed are not fully terminal: every call to this function,
-// including ones where the Run is already in one of those phases,
-// re-validates using validateTopologyRef. If the verdict hasn't changed, no
-// status write happens (see the DeepEqual check below) and nothing further
-// is requeued -- the Run simply goes quiet until something relevant changes
-// (its own spec/generation, or the referenced Topology). If the verdict
-// *has* changed -- e.g. a previously-missing Topology now exists, or a
-// previously-valid one was edited into an invalid one -- the new phase is
-// written and observed the same way as any other transition.
+// Validating/Ready/Failed(pre-submission) still re-validate topologyRef on
+// every call the same way ticket #3 left them -- see applyTopologyValidation
+// -- and Ready additionally attempts to submit a Workflow once validation
+// still holds (see submitWorkflow). Running re-reads the submitted
+// Workflow's status on every call (see syncWorkflow) and never re-validates
+// topologyRef -- once a Workflow is actually executing against a live
+// Ollama model, editing the Topology can't retroactively change what that
+// run does. Succeeded is fully terminal. Failed is only self-healing in the
+// pre-submission case (status.workflowName == ""); a Run whose *submitted*
+// Workflow failed stays Failed -- see the Failed case below for why.
+//
+// If a verdict hasn't changed, no status write happens (see the DeepEqual
+// check below) and nothing further is requeued -- the Run simply goes quiet
+// until something relevant changes.
 //
 // req.NamespacedName identifies *which* Run changed, not *what* changed
 // about it (see the identical note in topology_controller.go) -- so this
@@ -166,56 +215,117 @@ func (r *RunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			Message: "Resolution in progress",
 		})
 
-	case topologyv1alpha1.RunPhaseValidating, topologyv1alpha1.RunPhaseReady, topologyv1alpha1.RunPhaseFailed:
-		topology, invalidReason, invalidMessage, err := r.validateTopologyRef(ctx, &run)
-		if err != nil {
-			// A genuine (likely transient) error -- e.g. the API server
-			// being briefly unreachable -- not a verdict about the Run at
-			// all, so status is left untouched. Returning it lets
-			// controller-runtime requeue with exponential backoff, which is
-			// the one legitimate "retry" path in this function; everything
-			// else relies purely on watch-driven re-triggering.
+	case topologyv1alpha1.RunPhaseValidating:
+		if _, err := r.applyTopologyValidation(ctx, &run, desired); err != nil {
 			log.Error(err, "Failed to validate topologyRef", "name", run.Name, "namespace", run.Namespace)
 			return ctrl.Result{}, err
 		}
 
-		if invalidReason != "" {
-			log.Info("Topology validation failed", "name", run.Name, "namespace", run.Namespace, "reason", invalidReason, "message", invalidMessage)
-			desired.Phase = topologyv1alpha1.RunPhaseFailed
-			meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
-				Type:    conditionTypeTopologyResolved,
-				Status:  metav1.ConditionFalse,
-				Reason:  invalidReason,
-				Message: invalidMessage,
-			})
-			meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
-				Type:    conditionTypeReady,
-				Status:  metav1.ConditionFalse,
-				Reason:  invalidReason,
-				Message: invalidMessage,
-			})
-		} else {
-			log.Info("Topology validated", "name", run.Name, "namespace", run.Namespace, "topology", topology.Name)
-			desired.Phase = topologyv1alpha1.RunPhaseReady
-			meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
-				Type:    conditionTypeTopologyResolved,
-				Status:  metav1.ConditionTrue,
-				Reason:  reasonTopologyResolved,
-				Message: fmt.Sprintf("Topology %q resolved (%s, %d step(s))", topology.Name, topology.Spec.Shape, len(topology.Spec.Steps)),
-			})
-			meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
-				Type:    conditionTypeReady,
-				Status:  metav1.ConditionTrue,
-				Reason:  reasonReady,
-				Message: "Topology resolved and validated; not yet submitted to Argo (see ticket #4)",
-			})
+	case topologyv1alpha1.RunPhaseReady:
+		// Re-validate first -- a Topology can in principle be edited into
+		// something invalid between reaching Ready and this call (the same
+		// self-heal-in-reverse case ticket #3 already handled for
+		// Validating/Failed). Only once that re-check still says "valid" is
+		// it safe to actually compile+submit a Workflow against it.
+		topology, err := r.applyTopologyValidation(ctx, &run, desired)
+		if err != nil {
+			log.Error(err, "Failed to validate topologyRef", "name", run.Name, "namespace", run.Namespace)
+			return ctrl.Result{}, err
+		}
+		if desired.Phase == topologyv1alpha1.RunPhaseReady {
+			if err := r.submitWorkflow(ctx, &run, topology, desired); err != nil {
+				// Transient (e.g. Create against the API server failed) --
+				// distinct from the deterministic ErrUnsupportedShape case,
+				// which submitWorkflow already turns into a Failed phase
+				// (nil error) rather than returning it here. See
+				// submitWorkflow's doc comment.
+				log.Error(err, "Failed to submit Argo Workflow", "name", run.Name, "namespace", run.Namespace)
+				return ctrl.Result{}, err
+			}
 		}
 
+	case topologyv1alpha1.RunPhaseFailed:
+		if run.Status.WorkflowName == "" {
+			// Failed before ever submitting a Workflow (a topology
+			// validation failure, or an unsupported shape) -- same
+			// self-heal behavior ticket #3 established: re-validate, and
+			// recover to Ready (which will then attempt submission on the
+			// *next* call, per the Ready case above) if the Topology was
+			// fixed.
+			//
+			// But: "resolves and is well-formed" is not the same as "will
+			// compile". A Run that Failed because its Topology's shape has
+			// no compiler (ErrUnsupportedShape at submission time) would
+			// pass re-validation here, flip back to Ready, fail submission
+			// again on the next call, land back in this branch... forever
+			// -- an infinite Failed->Ready->Failed churn loop with a
+			// status write on every hop (observed live before this check
+			// existed, not hypothetical). So validation runs against a
+			// *scratch* copy first, and its Ready verdict is only adopted
+			// if the shape would also compile; otherwise desired keeps the
+			// same Failed/ShapeUnsupported verdict submitWorkflow set
+			// (re-asserted idempotently -- SetStatusCondition leaves
+			// lastTransitionTime alone when the status doesn't change), so
+			// the no-write DeepEqual short-circuit puts the Run to sleep
+			// until a Topology edit (e.g. shape changed to Sequential)
+			// triggers the watch and re-runs this check. The scratch copy
+			// matters: letting applyTopologyValidation flip Ready to True
+			// on desired and then flipping it back would churn that
+			// condition's lastTransitionTime on every pass, defeating the
+			// short-circuit just as badly as the phase flip did.
+			scratch := desired.DeepCopy()
+			topology, err := r.applyTopologyValidation(ctx, &run, scratch)
+			if err != nil {
+				log.Error(err, "Failed to validate topologyRef", "name", run.Name, "namespace", run.Namespace)
+				return ctrl.Result{}, err
+			}
+			if topology != nil {
+				if shapeErr := checkShapeSupported(topology); shapeErr != nil {
+					// Keep the TopologyResolved condition scratch computed
+					// (the reference genuinely resolves -- that part of the
+					// self-heal verdict is still accurate and idempotent),
+					// but override the overall outcome back to the
+					// deterministic ShapeUnsupported failure.
+					if resolved := meta.FindStatusCondition(scratch.Conditions, conditionTypeTopologyResolved); resolved != nil {
+						meta.SetStatusCondition(&desired.Conditions, *resolved)
+					}
+					applyShapeUnsupported(desired, shapeErr)
+				} else {
+					*desired = *scratch
+				}
+			} else {
+				// Still invalid/missing -- adopt scratch's (Failed) verdict
+				// wholesale, exactly as before this shape check existed.
+				*desired = *scratch
+			}
+		} else {
+			// Failed *after* a Workflow was actually submitted and run
+			// against a live model -- a historical fact about this specific
+			// Run's specific execution attempt. Editing the Topology now
+			// doesn't retroactively change what already happened, and
+			// there's no re-submission story in this ticket's scope (a new
+			// Run is how you retry) -- so this is intentionally a true
+			// terminal state, not self-healing.
+			return ctrl.Result{}, nil
+		}
+
+	case topologyv1alpha1.RunPhaseRunning:
+		if err := r.syncWorkflow(ctx, &run, desired); err != nil {
+			log.Error(err, "Failed to sync Argo Workflow status", "name", run.Name, "namespace", run.Namespace, "workflowName", run.Status.WorkflowName)
+			return ctrl.Result{}, err
+		}
+
+	case topologyv1alpha1.RunPhaseSucceeded:
+		// Fully terminal -- a succeeded Workflow's outcome doesn't change
+		// after the fact, so there's nothing further for this controller to
+		// do (see the Reconcile doc comment above).
+		return ctrl.Result{}, nil
+
 	default:
-		// A phase this ticket doesn't know about -- e.g. RunPhaseRunning or
-		// RunPhaseSucceeded, reserved in the RunPhase enum for ticket #4's
-		// Argo submission logic. Nothing to do here; leave it alone rather
-		// than guessing at what a future controller would want.
+		// A phase this controller doesn't recognize at all (shouldn't be
+		// reachable given the CRD's own Enum validation on status.phase in
+		// run_types.go, but handled defensively rather than assumed away).
+		log.Info("Run in unrecognized phase; leaving it alone", "name", run.Name, "namespace", run.Namespace, "phase", run.Status.Phase)
 		return ctrl.Result{}, nil
 	}
 
@@ -282,6 +392,276 @@ func (r *RunReconciler) validateTopologyRef(ctx context.Context, run *topologyv1
 	return &topology, "", "", nil
 }
 
+// applyTopologyValidation resolves+validates run.Spec.TopologyRef (via
+// validateTopologyRef) and writes the outcome onto desired: RunPhaseFailed
+// with a TopologyResolved/Ready=False pair of conditions if invalid,
+// RunPhaseReady with them both True if valid. This is exactly ticket #3's
+// original Validating/Ready/Failed branch, factored out into its own
+// function so this ticket (#4) can call it from three separate Reconcile
+// cases (Validating, Ready, and Failed-before-submission) without
+// duplicating the condition-setting logic three times -- see the Reconcile
+// doc comment for why those are now three separate cases instead of one
+// merged one.
+//
+// Returns the resolved Topology when validation succeeded (nil otherwise)
+// so a caller about to attempt Argo submission (the Ready case) doesn't
+// need a second Get for the same object. A non-nil error means a genuine,
+// likely-transient problem (e.g. the API server briefly unreachable) --
+// desired is left untouched in that case, and callers should return the
+// error from Reconcile so controller-runtime retries with backoff.
+func (r *RunReconciler) applyTopologyValidation(ctx context.Context, run *topologyv1alpha1.Run, desired *topologyv1alpha1.RunStatus) (*topologyv1alpha1.Topology, error) {
+	log := logf.FromContext(ctx)
+
+	topology, invalidReason, invalidMessage, err := r.validateTopologyRef(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+
+	if invalidReason != "" {
+		log.Info("Topology validation failed", "name", run.Name, "namespace", run.Namespace, "reason", invalidReason, "message", invalidMessage)
+		desired.Phase = topologyv1alpha1.RunPhaseFailed
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeTopologyResolved,
+			Status:  metav1.ConditionFalse,
+			Reason:  invalidReason,
+			Message: invalidMessage,
+		})
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  invalidReason,
+			Message: invalidMessage,
+		})
+		return nil, nil
+	}
+
+	log.Info("Topology validated", "name", run.Name, "namespace", run.Namespace, "topology", topology.Name)
+	desired.Phase = topologyv1alpha1.RunPhaseReady
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeTopologyResolved,
+		Status:  metav1.ConditionTrue,
+		Reason:  reasonTopologyResolved,
+		Message: fmt.Sprintf("Topology %q resolved (%s, %d step(s))", topology.Name, topology.Spec.Shape, len(topology.Spec.Steps)),
+	})
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeReady,
+		Status:  metav1.ConditionTrue,
+		Reason:  reasonReady,
+		Message: "Topology resolved and validated; submitting to Argo",
+	})
+	return topology, nil
+}
+
+// submitWorkflow compiles topology+run into an Argo Workflow (via
+// r.WorkflowRunner.Submit) and, on success, advances desired from Ready to
+// Running: recording status.workflowName, status.startTime, and an initial
+// status.steps list (one StepResult per topology.spec.steps entry, in the
+// same order, all starting at RunPhasePending) for syncWorkflow to update
+// in place on later calls -- see WorkflowReport.Steps' doc comment in
+// workflow_runner.go for why that shared index-based ordering matters.
+//
+// Two outcomes are *not* a Go error, and instead directly set
+// desired.Phase = RunPhaseFailed: topology being nil (the caller's own
+// re-validation, immediately before this call, already found it invalid --
+// nothing to submit) and r.WorkflowRunner.Submit failing with
+// ErrUnsupportedShape (a deterministic "this Topology's shape will never
+// compile" verdict, not a transient problem). Any other Submit error is
+// returned as-is, for the caller to return from Reconcile and let
+// controller-runtime retry with backoff.
+func (r *RunReconciler) submitWorkflow(ctx context.Context, run *topologyv1alpha1.Run, topology *topologyv1alpha1.Topology, desired *topologyv1alpha1.RunStatus) error {
+	log := logf.FromContext(ctx)
+
+	if topology == nil {
+		// applyTopologyValidation already set desired.Phase = Failed with
+		// the relevant conditions in this case -- nothing more to do.
+		return nil
+	}
+
+	workflowName, err := r.WorkflowRunner.Submit(ctx, run, topology)
+	if err != nil {
+		if errors.Is(err, ErrUnsupportedShape) {
+			log.Info("Topology shape not supported by the sequential compiler", "name", run.Name, "namespace", run.Namespace, "topology", topology.Name, "shape", topology.Spec.Shape)
+			applyShapeUnsupported(desired, err)
+			return nil
+		}
+		return fmt.Errorf("submitting Argo Workflow: %w", err)
+	}
+
+	log.Info("Submitted Argo Workflow", "name", run.Name, "namespace", run.Namespace, "workflowName", workflowName)
+	desired.Phase = topologyv1alpha1.RunPhaseRunning
+	desired.WorkflowName = workflowName
+	now := metav1.Now()
+	desired.StartTime = &now
+	desired.Steps = make([]topologyv1alpha1.StepResult, len(topology.Spec.Steps))
+	for i, step := range topology.Spec.Steps {
+		desired.Steps[i] = topologyv1alpha1.StepResult{Name: step.Name, Phase: topologyv1alpha1.RunPhasePending}
+	}
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeWorkflowSubmitted,
+		Status:  metav1.ConditionTrue,
+		Reason:  reasonWorkflowSubmitted,
+		Message: fmt.Sprintf("Argo Workflow %q submitted", workflowName),
+	})
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  reasonWorkflowRunning,
+		Message: fmt.Sprintf("Argo Workflow %q running", workflowName),
+	})
+	return nil
+}
+
+// applyShapeUnsupported records the deterministic "this Topology's shape
+// will never compile" verdict (err wraps ErrUnsupportedShape) onto desired:
+// Failed, with matching WorkflowSubmitted/Ready conditions. Shared by
+// submitWorkflow (where the verdict is first discovered, on the Ready ->
+// submit path) and the Failed case in Reconcile (which must re-assert the
+// exact same verdict on re-validation to avoid the Ready<->Failed churn
+// loop described there) -- keeping both writers byte-identical is what
+// makes the DeepEqual no-write short-circuit actually fire in the latter.
+func applyShapeUnsupported(desired *topologyv1alpha1.RunStatus, err error) {
+	desired.Phase = topologyv1alpha1.RunPhaseFailed
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeWorkflowSubmitted,
+		Status:  metav1.ConditionFalse,
+		Reason:  reasonShapeUnsupported,
+		Message: err.Error(),
+	})
+	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+		Type:    conditionTypeReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  reasonShapeUnsupported,
+		Message: err.Error(),
+	})
+}
+
+// syncWorkflow reads the current state of this Run's already-submitted
+// Workflow (via r.WorkflowRunner.Status) and reflects it onto desired:
+// per-step StepResult phase/output updates (see WorkflowReport.Steps), plus
+// the overall phase transition to Running (unchanged)/Succeeded/Failed. A
+// Workflow that's disappeared out-of-band (found == false) is treated as a
+// definite Failed verdict, not a transient error -- see WorkflowRunner.
+// Status' doc comment.
+func (r *RunReconciler) syncWorkflow(ctx context.Context, run *topologyv1alpha1.Run, desired *topologyv1alpha1.RunStatus) error {
+	log := logf.FromContext(ctx)
+
+	report, found, err := r.WorkflowRunner.Status(ctx, run.Status.WorkflowName)
+	if err != nil {
+		return fmt.Errorf("reading Argo Workflow %q status: %w", run.Status.WorkflowName, err)
+	}
+	if !found {
+		log.Info("Argo Workflow no longer exists", "name", run.Name, "namespace", run.Namespace, "workflowName", run.Status.WorkflowName)
+		desired.Phase = topologyv1alpha1.RunPhaseFailed
+		now := metav1.Now()
+		desired.CompletionTime = &now
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeWorkflowSubmitted,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkflowMissing,
+			Message: fmt.Sprintf("Argo Workflow %q no longer exists", run.Status.WorkflowName),
+		})
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkflowMissing,
+			Message: fmt.Sprintf("Argo Workflow %q no longer exists", run.Status.WorkflowName),
+		})
+		return nil
+	}
+
+	for _, update := range report.Steps {
+		if update.Index < 0 || update.Index >= len(desired.Steps) {
+			// Defensive only -- desired.Steps was sized to
+			// len(topology.spec.steps) at submission time (submitWorkflow)
+			// and the compiler never emits a step-<N> template outside that
+			// range, so this shouldn't be reachable in practice.
+			log.Info("Ignoring workflow step update with out-of-range index", "name", run.Name, "namespace", run.Namespace, "index", update.Index, "stepCount", len(desired.Steps))
+			continue
+		}
+		desired.Steps[update.Index].Phase = update.Phase
+		desired.Steps[update.Index].Output = update.Output
+	}
+
+	switch report.Phase {
+	case topologyv1alpha1.RunPhaseSucceeded:
+		log.Info("Argo Workflow succeeded", "name", run.Name, "namespace", run.Namespace, "workflowName", run.Status.WorkflowName)
+		desired.Phase = topologyv1alpha1.RunPhaseSucceeded
+		now := metav1.Now()
+		desired.CompletionTime = &now
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeWorkflowSubmitted,
+			Status:  metav1.ConditionTrue,
+			Reason:  reasonWorkflowSucceeded,
+			Message: "Argo Workflow succeeded",
+		})
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeReady,
+			Status:  metav1.ConditionTrue,
+			Reason:  reasonWorkflowSucceeded,
+			Message: "Run completed successfully",
+		})
+	case topologyv1alpha1.RunPhaseFailed:
+		log.Info("Argo Workflow failed", "name", run.Name, "namespace", run.Namespace, "workflowName", run.Status.WorkflowName, "message", report.Message)
+		desired.Phase = topologyv1alpha1.RunPhaseFailed
+		now := metav1.Now()
+		desired.CompletionTime = &now
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeWorkflowSubmitted,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkflowFailed,
+			Message: report.Message,
+		})
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkflowFailed,
+			Message: report.Message,
+		})
+	default:
+		// Still running -- update the Ready condition's message so a
+		// `kubectl describe run` while it's in flight shows current
+		// progress, but leave desired.Phase at RunPhaseRunning (already set
+		// when this Run was submitted) and don't touch CompletionTime.
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:    conditionTypeReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkflowRunning,
+			Message: fmt.Sprintf("Argo Workflow %q running", run.Status.WorkflowName),
+		})
+	}
+	return nil
+}
+
+// workflowRunLabel and workflowRunNamespaceLabel are the labels
+// compileWorkflow (compiler.go) stamps onto every Workflow it builds,
+// recording which Run submitted it. workflowToRunRequests (below) reads
+// them back to map a Workflow watch event to a reconcile.Request -- an
+// ownerReference can't be used for this the way topologyToRunRequests uses
+// an index instead of one, but for a different reason: Kubernetes owner
+// references only work within a single namespace (or from a namespaced
+// object up to a cluster-scoped one), and a Run's Workflow deliberately
+// lives in a different namespace (the fixed Argo namespace, see
+// CompileOptions.Namespace) than the Run itself can.
+const (
+	workflowRunLabel          = "topoloop.dev/run"
+	workflowRunNamespaceLabel = "topoloop.dev/run-namespace"
+)
+
+// workflowToRunRequests maps a single Workflow watch event (add/update/
+// delete) to a reconcile request for the Run that submitted it, read off
+// the labels described above. Returns no requests for a Workflow missing
+// either label -- e.g. one created by something other than this
+// controller, which shouldn't cause a spurious Run reconcile.
+func workflowToRunRequests(_ context.Context, obj client.Object) []reconcile.Request {
+	labels := obj.GetLabels()
+	runName := labels[workflowRunLabel]
+	runNamespace := labels[workflowRunNamespaceLabel]
+	if runName == "" || runNamespace == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: runName, Namespace: runNamespace}}}
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *RunReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// Register the field index described at runTopologyRefIndexKey's
@@ -314,8 +694,41 @@ func (r *RunReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&topologyv1alpha1.Topology{},
 			handler.EnqueueRequestsFromMapFunc(r.topologyToRunRequests),
 		).
+		// A second Watches, this time on the Argo Workflow objects this
+		// ticket's controller itself submits (see submitWorkflow) --
+		// workflow-controller (Argo's own operator, installed by its Helm
+		// chart) writes status updates onto these objects as pods
+		// start/finish, and watching them is what lets syncWorkflow react
+		// to that progress the instant it happens, the same watch-driven
+		// (no polling) style as everything else in this controller. Built
+		// against an *unstructured.Unstructured with workflowGVK set,
+		// rather than a typed Workflow object, because this repo
+		// deliberately doesn't import Argo's Go types or register them in
+		// any Scheme -- see workflowGVK's doc comment in argo_types.go for
+		// why that's fine: controller-runtime's cache can watch any GVK the
+		// API server's discovery info knows about, typed or not.
+		Watches(
+			newWorkflowWatchObject(),
+			handler.EnqueueRequestsFromMapFunc(workflowToRunRequests),
+		).
 		Named("run").
 		Complete(r)
+}
+
+// newWorkflowWatchObject builds the empty, GVK-tagged
+// *unstructured.Unstructured that SetupWithManager's second Watches call
+// uses to identify *which* CustomResource to watch -- Watches only inspects
+// the object's GroupVersionKind (via obj.GetObjectKind()), never anything
+// else about it, so an otherwise-empty object is all a watch registration
+// needs. A small function (rather than a package-level var) so each call
+// gets its own instance -- controller-runtime mutates the object it's
+// handed internally, and sharing one across calls (there's currently only
+// one, but this avoids the sharp edge entirely) would be an easy latent bug
+// to introduce later.
+func newWorkflowWatchObject() *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(workflowGVK)
+	return u
 }
 
 // topologyToRunRequests maps a single Topology watch event to reconcile

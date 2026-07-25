@@ -21,8 +21,8 @@ Scope is deliberately narrow: prove the compile-and-run loop works before buildi
 
 - [x] `Topology` and `Run` CRDs defined and installable via our own Helm chart (not `make install`/raw `kubectl apply` — consistent with Phase 0)
 - [x] Go operator (controller-runtime) that watches `Run` objects and reconciles them
-- [ ] Compiler: sequential topology (only) → valid Argo `Workflow` spec, submitted to the cluster
-- [ ] Each topology step runs as its own pod, calls the local Ollama model, passes its output to the next step
+- [x] Compiler: sequential topology (only) → valid Argo `Workflow` spec, submitted to the cluster
+- [x] Each topology step runs as its own pod, calls the local Ollama model, passes its output to the next step
 - [ ] A sample sequential topology shipped in the repo (e.g. summarize → critique → refine, 3 steps) as a working example
 - [ ] Status visible via `kubectl get run` / `kubectl describe run` — no UI yet
 
